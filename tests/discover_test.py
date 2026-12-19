@@ -327,6 +327,10 @@ check("exo failing with no usable Ollama build waits for one", discover.on_job_f
 d = discover.decide({"name": "alpha", "released": iso(0), "rank": 0, "capabilities": ["tools"], "cloud_only": False},
                     37.5, "0.40.24", {}, no_exo=True)
 check("a model whose exo test failed goes to Ollama next time", d["action"] == "test" and d["engine"] == "ollama", d)
+d = discover.decide({"name": "alpha", "released": iso(0), "rank": 0, "capabilities": ["tools"], "cloud_only": False},
+                    37.5, "0.40.0", {}, no_exo=True)
+check("waiting for a newer Ollama still says exo couldn't run it, so exo isn't tried again the next time",
+      d["action"] == "wait" and d["why"].startswith("exo couldn't set it up"), d)
 
 # a test task that ended without the worker (blocked before it ran) is settled on the next look
 td = discover.get("delta")["test_job"]

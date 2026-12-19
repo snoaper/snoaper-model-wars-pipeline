@@ -403,7 +403,9 @@ def decide(m, limit_gb, local_ollama, failed_archs, no_exo=False):
                     why=f"exo, with mlx-community's 4-bit build ({mlx['size_gb']} GB, {mlx['licence']} licence); "
                         + (needs + ", so there's no fallback" if too_old else f"{ollama['model_id']} on Ollama if it fails"))
     if too_old:
-        return dict(d, action="wait", why=f"{needs}. Checked again each morning")
+        # Keep saying exo couldn't run it: the next look reads that from the detail, so exo isn't tried again.
+        lead = "exo couldn't set it up earlier, and " if mlx and no_exo else ""
+        return dict(d, action="wait", why=f"{lead}{needs}. Checked again each morning")
     reason = f"exo can't run its architecture ({mlx['architecture']})" if mlx else "no 4-bit MLX build for exo"
     return dict(d, action="test", engine="ollama", model_id=ollama["model_id"], size_gb=build["size_gb"],
                 fallback=None, why=f"Ollama, {build['tag']} ({build['size_gb']} GB, {build['quant']}); {reason}")
