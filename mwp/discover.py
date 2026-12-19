@@ -40,6 +40,7 @@ import urllib.request
 from pathlib import Path
 
 from . import config, queue
+from . import models as switches   # the Models list's on/off switches (discover.models() is this file's own)
 
 DISCOVER_DAYS = int(os.environ.get("MWP_DISCOVER_DAYS", "30"))
 NEW_PER_DAY = int(os.environ.get("MWP_NEW_MODELS_PER_DAY", "2"))
@@ -528,6 +529,9 @@ def _daily(log, dry_run, new_per_day):
         if d["action"] == "settled":
             continue
         line = f"discovery: {d['key']} (out {d['released']}): {d['action']}, {d['why']}"
+        if switches.is_off(key=d["key"], model_id=d.get("model_id")):
+            log(f"discovery: {d['key']} is switched off in Models, so it's left alone")
+            continue
         if dry_run:
             log(line)
             continue
@@ -605,8 +609,11 @@ def _round_files():
 
 
 def queue_rounds(row, log=print):
-    """Queue every round for a model that passed its test. Returns the new job ids."""
+    """Queue every round for a model that passed its test. Returns the new job ids (none for a model switched off)."""
     from . import prompts
+    if switches.is_off(key=row["key"], model_id=row["model_id"]):
+        log(f"discovery: {row['key']} is switched off in Models, so no rounds are queued for it")
+        return []
     try:
         firsts = first_looks(_json(prompts.catalog_url()))
     except DiscoveryError as e:

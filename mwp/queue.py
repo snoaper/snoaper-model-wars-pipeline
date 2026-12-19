@@ -136,10 +136,11 @@ def waiting_order():
         return db.execute("SELECT * FROM jobs WHERE status IN ('queued', 'waiting') ORDER BY priority DESC, id ASC").fetchall()
 
 
-def move(job_id, where):
+def move(job_id, where, skip=None):
     """Move a waiting job to the top or bottom, or up or down one place. The order is kept as priorities, so the
-    worker takes jobs in exactly the order shown."""
-    order = [j["id"] for j in waiting_order()]
+    worker takes jobs in exactly the order shown. skip(job) leaves jobs out of the order (models switched off, which
+    the dashboard lists last), so up and down move past the jobs you can see."""
+    order = [j["id"] for j in waiting_order() if not (skip and skip(j))]
     if job_id not in order:
         return None, f"job #{job_id} isn't waiting in the queue"
     i = order.index(job_id)

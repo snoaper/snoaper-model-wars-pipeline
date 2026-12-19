@@ -27,7 +27,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import config, live, queue, quiet, upload
+from . import config, live, models, queue, quiet, upload
 from .engines import ENGINES
 from .run import RunBlocked, preflight, run_job
 
@@ -320,9 +320,11 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                 if stop_at and dt.datetime.now() >= stop_at:
                     summary["stopped_because"] = f"it's past {until}, when no new job may start"
                     break
-                jobs = queue.ready()
+                switched_off = models.checker()   # a model switched off in the Models list isn't worked on
+                jobs = [j for j in queue.ready() if not switched_off(j)]
                 if not jobs:
-                    later = [j for j in queue.jobs(["queued", "waiting"]) if j["not_before"] > time.time()]
+                    later = [j for j in queue.jobs(["queued", "waiting"])
+                             if j["not_before"] > time.time() and not switched_off(j)]
                     soonest = min((j["not_before"] for j in later), default=None)
                     if soonest and soonest - time.time() < wait_min * 60:
                         _nap(max(1, soonest - time.time()))
@@ -362,7 +364,7 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                         break
                     queue.wait(j["id"], f"memory: {pre['free_gb']} GB free, needs {pre['need_gb']} GB")
                 if pick is None:
-                    if not queue.ready():
+                    if not [j for j in queue.ready() if not switched_off(j)]:
                         continue
                     if waited_too_long():
                         summary["stopped_because"] = "not enough free memory for any queued job"

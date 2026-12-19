@@ -40,6 +40,7 @@ DEFAULT_SETTINGS = {
     "ollama_app": "/Applications/Ollama.app",
     "model_folder_limit_gb": 600,
     "daily_at": "06:00",
+    "models_off": [],                       # models switched off in the dashboard's Models list: no longer worked on
     "only_when_quiet": True,                # a round starts only when the Mac has the GPU (and CPU) to itself, so its
                                             # timings are genuine. False: rounds run alongside other work, and their
                                             # record and card say the Mac was busy.

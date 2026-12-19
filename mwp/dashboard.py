@@ -25,7 +25,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import config, listing, live, queue, worker
+from . import config, listing, live, models, queue, worker
 from .run import load_prompt
 
 PORT = int(os.environ.get("MWP_DASHBOARD_PORT", "8787"))
@@ -487,13 +487,59 @@ def waiting_jobs(titles):
         ev = [e for e in queue.events(j["id"], limit=20) if e["event"] == "retry"]
         if ev:
             retried[j["id"]] = (ev[0]["detail"] or "").replace("was ", "")
+    switched_off = models.checker()
+    jobs = [j for j in jobs if not switched_off(j)] + [j for j in jobs if switched_off(j)]   # switched off: at the end
+    live = sum(1 for j in jobs if not switched_off(j))
+    next_up = jobs[0]["id"] if live else None
     for pos, j in enumerate(jobs, 1):
         v = job_view(j, titles)
-        v.update({"pos": pos, "first": pos == 1, "last": pos == len(jobs), "retry_of": retried.get(j["id"]),
-                  "chip": ("Waiting" if j["status"] == "waiting" else "Downloads first" if not v["on_mac"]
-                           else "Next up" if pos == 1 else "Queued")})
+        off = switched_off(j)
+        v.update({"pos": pos, "first": pos == 1, "last": pos == live, "retry_of": retried.get(j["id"]),
+                  "off": off,
+                  "chip": ("Switched off" if off else "Waiting" if j["status"] == "waiting"
+                           else "Downloads first" if not v["on_mac"] else "Next up" if j["id"] == next_up else "Queued")})
         out.append(v)
     return out
+
+
+def models_list():
+    """The Models list: every model discovery found or a job names, newest release first, each with its switch."""
+    from . import discover
+    switched = models.off()
+    names = {}
+    rows = {}
+    for r in discover.models():
+        rows[r["key"]] = {"key": r["key"], "model_id": r["model_id"], "engine": r["engine"], "released": r["released"],
+                          "size_gb": r["size_gb"], "found": True, "status": r["status"], "detail": r["detail"],
+                          "waiting": 0, "running": 0, "done": 0, "failed": 0}
+        if r["model_id"]:
+            names[r["model_id"]] = r["key"]
+    for j in queue.jobs(limit=5000):
+        k = models.key_of(j, names)
+        row = rows.setdefault(k, {"key": k, "model_id": j["model"], "engine": engine_of(j["model"], j["engine"]),
+                                  "released": j["released"], "size_gb": None, "found": False, "status": None,
+                                  "detail": None, "waiting": 0, "running": 0, "done": 0, "failed": 0})
+        if (j["source"] or "").startswith("discovery test: "):
+            continue   # the pipeline's own test task, not a round
+        st = j["status"]
+        bucket = "waiting" if st in queue.READY else "running" if st == "running" else "done" if st == "done" else \
+            "failed" if st in ("failed", "blocked", "held", "stalled") else None
+        if bucket:
+            row[bucket] += 1
+        row["released"] = row["released"] or j["released"]
+    out = []
+    for row in rows.values():
+        if row["model_id"]:
+            info = model_info(row["model_id"], row["engine"] or engine_of(row["model_id"], "auto"))
+            row["name"] = info["display"]
+        else:
+            row["name"] = row["key"]
+        row["on"] = row["key"] not in switched and (row["model_id"] or "") not in switched
+        out.append(row)
+    out.sort(key=lambda r: r["name"].lower())
+    out.sort(key=lambda r: r["released"] or "", reverse=True)   # newest release first (sorts are stable)
+    out.sort(key=lambda r: not r["released"])                  # then models with no release date
+    return {"models": out, "off": sorted(switched)}
 
 
 def history(titles, ledger):
@@ -863,7 +909,7 @@ def act(path, body):
     if m:
         jid, what = int(m.group(1)), m.group(2)
         if what == "move":
-            ok, why = queue.move(jid, body.get("where"))
+            ok, why = queue.move(jid, body.get("where"), skip=models.checker())
         elif what == "context":
             j = queue.get(jid)
             if not j or engine_of(j["model"], j["engine"]) != "ollama":
@@ -890,6 +936,14 @@ def act(path, body):
     if m:
         ok, out = token_action(m.group(1), body)
         return (200, out) if ok else (400, {"error": out})
+    if path == "/api/models/switch":
+        try:
+            models.set_on(body.get("key"), body.get("on"))
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        with _cache_lock:
+            _cache.clear()   # the queue and discovery views show the switch at once
+        return 200, models_list()
     if path == "/api/models/delete":
         ok, why = delete_model(body.get("engine"), body.get("id") or "")
         return (200, {"ok": True}) if ok else (409, {"error": why})
@@ -945,6 +999,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/settings":
             try:
                 return self._send(200, settings_view())
+            except Exception as e:
+                return self._send(500, {"error": f"{type(e).__name__}: {e}"})
+        if path == "/api/models":
+            try:
+                return self._send(200, models_list())
             except Exception as e:
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
         if path == "/api/setup-prompt":

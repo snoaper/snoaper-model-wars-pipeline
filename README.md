@@ -110,6 +110,8 @@ everything there:
   Beside each choice, **Setup prompt** copies full instructions for Claude Code, Codex or another coding agent to set
   that choice up on your Mac, filled in with your pipeline's folder and what's set now. Nothing secret goes in it.
   The words are in [docs/setup-prompts/](docs/setup-prompts/).
+- **Models** (its own button, beside Settings). Every model the pipeline is working on, filled in by itself. Switch one
+  off and it's no longer worked on: its queued rounds are skipped and nothing new is queued for it.
 - **Sign-ins.** A Hugging Face token is optional; you only need it to download models that need a Hugging Face
   account. Tokens, like the upload token, go straight into the macOS Keychain. They're never written to a file and
   never shown again.
@@ -130,7 +132,7 @@ Settings are saved in `data/settings.json`, which stays on your Mac.
 | `prompts/site/` | each Model Wars round's prompt, copied from snoaper.uk by `./mw prompts sync` |
 | `isolation-block.txt` | the isolation rules added after every prompt |
 | `site-worker/` | the Cloudflare Worker that receives uploads, lists result cards and, set up from Settings, serves your own results page |
-| `tests/` | tests for model discovery, the upload, the publishing steps, the setup prompts and the Worker |
+| `tests/` | tests for model discovery, the Models switches, the upload, the publishing steps, the setup prompts and the Worker |
 | `docs/` | the details: [USAGE.md](docs/USAGE.md) (every command and stage), [ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams), [UPLOAD.md](docs/UPLOAD.md) (how results reach the site), [setup-prompts/](docs/setup-prompts/) (the Setup prompts in Settings) |
 
 `data/` holds this machine's runs, queue and ledger. It's made on first use and isn't in the repository.
@@ -151,6 +153,10 @@ python3 tests/cloudflare_test.py
 
 ```bash
 python3 tests/setup_prompts_test.py
+```
+
+```bash
+python3 tests/models_test.py
 ```
 
 ```bash

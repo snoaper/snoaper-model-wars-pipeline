@@ -242,6 +242,22 @@ dialog.sdlg::backdrop{background:rgba(8,12,20,.55)}
 .pubpick span{display:flex;flex-direction:column;gap:3px;font-size:14px;font-weight:600}
 .pubprompt{flex:none;white-space:nowrap;min-height:34px;padding:0 12px;border-radius:10px;font-size:13px;font-weight:600}
 .pubhint:empty{display:none}
+.sdlg .mform{display:flex;flex-direction:column;gap:14px;padding:22px 24px 20px;max-height:90vh;overflow-y:auto}
+.mlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.mrow{display:flex;flex-direction:column;gap:4px;padding:12px 2px;border-top:1px solid var(--line)}
+.mrow:first-child{border-top:0}
+.mtoggle{display:flex;align-items:center;gap:12px;cursor:pointer;font-size:15px;font-weight:600;min-height:32px}
+.mtoggle .mstate{margin-left:auto;font-size:12.5px;font-weight:600;color:var(--text2)}
+.mrow .small{padding-left:56px}
+.mrow.isoff .mname{color:var(--text2)}
+input[role=switch]{appearance:none;-webkit-appearance:none;width:44px;height:26px;margin:0;flex:none;position:relative;border-radius:13px;border:1px solid var(--border);background:var(--chip);cursor:pointer;transition:background .15s}
+input[role=switch]::after{content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:left .15s}
+input[role=switch]:checked{background:var(--accent);border-color:var(--accent)}
+input[role=switch]:checked::after{left:20px}
+input[role=switch]:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+input[role=switch]:disabled{opacity:.5;cursor:default}
+li.job.joboff{opacity:.62}
+@media (prefers-reduced-motion:reduce){input[role=switch],input[role=switch]::after{transition:none}}
 .psteps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:0}
 .pstep{display:grid;grid-template-columns:34px 1fr;gap:12px;padding:14px 0;border-top:1px solid var(--line)}
 .pstep:first-child{border-top:0;padding-top:4px}
@@ -300,6 +316,7 @@ dialog.sdlg::backdrop{background:rgba(8,12,20,.55)}
     </div>
   </div>
   <dialog id="settings" class="sdlg" aria-labelledby="set-h"></dialog>
+  <dialog id="models" class="sdlg" aria-labelledby="mod-h"></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
 </div>
 <script>
@@ -446,6 +463,7 @@ function header() {
       ${link}</div>
       <p class="hsub">${esc(m.tag || "MAC-01")} · exo ${esc(e.exo || "?")} and Ollama ${esc(e.ollama || "?")}</p></div>
     <div class="hchips">${off}${up}${runControls()}${sched}
+      <button type="button" class="ctl gear" data-act="models" data-key="mod" aria-haspopup="dialog">${ICON.chart}Models</button>
       <button type="button" class="ctl gear" data-act="settings" data-key="set" aria-haspopup="dialog">${ICON.gear}Settings</button>
       <div class="theme" role="group" aria-label="Screen">
         <button type="button" data-act="theme" data-v="light" data-key="th-l" aria-pressed="${t === "light"}">${ICON.sun}Light</button>
@@ -480,7 +498,7 @@ function waitingList() {
   const w = S.waiting || [];
   if (!w.length) return `<li class="empty">Nothing waiting. The daily run at ${esc((S.schedule || {}).time || "06:00")} queues new models.</li>`;
   return w.map((j) => {
-    const chipClass = j.chip === "Next up" ? "c-blue" : j.chip === "Waiting" || j.chip === "Downloads first" ? "c-amber" : "c-grey";
+    const chipClass = j.off ? "c-grey" : j.chip === "Next up" ? "c-blue" : j.chip === "Waiting" || j.chip === "Downloads first" ? "c-amber" : "c-grey";
     const ctx = j.context_editable
       ? `<label class="ctx">Context window<select data-ctx="${j.id}" data-key="ctx-${j.id}" aria-label="Context window for job #${j.id}">${(S.contexts || []).map((c) => `<option value="${c.tokens}"${c.tokens === j.context ? " selected" : ""}>${esc(c.label)} tokens</option>`).join("")}</select></label>`
       : `<span class="ctx">Context ${esc(j.context_label)} · set by the model in ${esc(ENGINE[j.engine] || j.engine)}</span>`;
@@ -489,15 +507,15 @@ function waitingList() {
       : j.found_by === "first look" ? `<span style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px"><span class="chip c-green">New release</span><span style="font-size:12.5px;color:var(--text2)">first look${j.released ? " · out " + esc(ago(j.released)) : ""}</span></span>` : "";
     const again = j.retry_of ? `<span style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px"><span class="chip c-blue">Retry</span><span style="font-size:12.5px;color:var(--text2)">was ${esc(j.retry_of)}</span></span>` : "";
     const btn = (where, label, dis) => `<button class="qb" type="button" data-act="move" data-id="${j.id}" data-v="${where}" data-key="mv-${j.id}-${where}" title="${label}" aria-label="${label}, job #${j.id}"${dis ? " disabled" : ""}>${ICON[where]}</button>`;
-    return `<li class="job">
+    return `<li class="job${j.off ? " joboff" : ""}">
       <div class="jhead"><span><b class="num">${j.pos}</b> · Job #${j.id}</span><span class="chip ${chipClass}">${esc(j.chip)}</span></div>
-      ${found}${again}
+      ${j.off ? `<span style="font-size:12.5px;color:var(--text2)">Its model is switched off in Models, so this round is skipped.</span>` : ""}${found}${again}
       <span class="jt">${esc(titleOf(j.model, j.effort, j.context_label))}</span>
       <span class="jr">${esc(j.round_title)}</span>
       <div class="jmeta">${engChip(j.engine)}${j.need_gb ? `<span class="num" style="font-size:12.5px;color:var(--muted)">needs ${j.need_gb} GB memory</span>` : ""}</div>
       ${ctx}${where}
       ${j.detail && j.status === "waiting" ? `<span style="font-size:12.5px;color:var(--amber)">${esc(j.detail)}</span>` : ""}
-      <div class="moves" role="group" aria-label="Move job #${j.id}">${btn("top", "Move to the top", j.first)}${btn("up", "Move up one", j.first)}${btn("down", "Move down one", j.last)}${btn("bottom", "Move to the bottom", j.last)}</div>
+      ${j.off ? "" : `<div class="moves" role="group" aria-label="Move job #${j.id}">${btn("top", "Move to the top", j.first)}${btn("up", "Move up one", j.first)}${btn("down", "Move down one", j.last)}${btn("bottom", "Move to the bottom", j.last)}</div>`}
     </li>`;
   }).join("");
 }
@@ -790,6 +808,71 @@ function render() {
 // Saved on this Mac in data/settings.json. Tokens go straight into the Keychain: the page never gets one back.
 let SET = null, PUB = null, pubTimer = null, setMode = {up: null, hf: null}, newFingerprint = null;
 const FIELDS = ["machine", "prompts_from", "upload_endpoint", "upload_catalog", "site_page", "codex", "exo_app", "ollama_app", "model_folder_limit_gb", "daily_at"];
+
+// ---------- Models: every model the pipeline is working on, each with an on/off switch ----------
+
+let MODS = null;
+async function openModels() {
+  try {
+    const r = await fetch("/api/models", {cache: "no-store"});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    MODS = await r.json();
+  } catch (e) { toast("Couldn't load the models: " + e.message); return; }
+  const d = $("models");
+  d.innerHTML = modelsForm();
+  d.showModal();
+  const first = d.querySelector("input[role=switch]");
+  if (first) first.focus();
+}
+
+const MOD_STATUS = {waiting: "Waiting", skipped: "Skipped", failed: "Failed", testing: "Testing"};
+
+function modelRow(m, i) {
+  const id = "msw-" + i;
+  const rounds = [m.running ? m.running + " running" : "", m.waiting ? m.waiting + " waiting" : "",
+    m.done ? m.done + " done" : "", m.failed ? m.failed + " failed" : ""].filter(Boolean).join(" · ") || "no rounds yet";
+  const meta = [m.released ? "Out " + ago(m.released) : "", ENGINE[m.engine] || m.engine || "", m.found ? "found by discovery" : "queued by hand"].filter(Boolean).join(" · ");
+  const st = MOD_STATUS[m.status] ? `${MOD_STATUS[m.status]}: ${m.detail || ""}` : "";
+  return `<li class="mrow${m.on ? "" : " isoff"}">
+    <label class="mtoggle" for="${id}"><input id="${id}" type="checkbox" role="switch" data-mkey="${esc(m.key)}" data-mname="${esc(m.name)}" ${m.on ? "checked" : ""} aria-describedby="${id}-d"><span class="mname">${esc(m.name)}</span><span class="mstate" aria-hidden="true">${m.on ? "On" : "Off"}</span></label>
+    <span class="small" id="${id}-d">${esc(meta)} · ${esc(rounds)}${st ? `<br>${esc(st)}` : ""}</span>
+  </li>`;
+}
+
+function modelsForm() {
+  const list = MODS.models.length ? MODS.models.map(modelRow).join("") : `<li class="empty">No models yet. Model discovery adds new ones each morning.</li>`;
+  return `<div class="mform">
+    <div class="shead"><div><h2 id="mod-h">Models</h2><p class="small">Every model the pipeline is working on, newest release first. Model discovery adds new ones by itself. Switch a model off and it's no longer worked on: its queued rounds are skipped (kept, for when it's switched back on), nothing new is queued for it, and discovery leaves it alone. A round already running finishes.</p></div>
+      <button type="button" class="qb" data-mact="close" aria-label="Close models"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <ul class="mlist" id="mlist">${list}</ul>
+    <p class="note pubhint" id="mod-said" role="status" aria-live="polite"></p>
+    <p class="serr" id="mod-err" role="alert"></p>
+  </div>`;
+}
+
+$("models").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-mact]");
+  if (b && b.dataset.mact === "close") $("models").close();
+});
+$("models").addEventListener("close", () => { const g = document.querySelector('[data-act="models"]'); if (g) g.focus(); });
+$("models").addEventListener("change", async (ev) => {
+  const t = ev.target;
+  if (!t.matches("input[role=switch]")) return;
+  const key = t.dataset.mkey, name = t.dataset.mname, on = t.checked, err = $("mod-err");
+  if (err) err.textContent = "";
+  t.disabled = true;
+  try {
+    MODS = await post("/api/models/switch", {key, on});
+    const m = MODS.models.find((x) => x.key === key) || {waiting: 0};
+    $("mlist").innerHTML = MODS.models.map(modelRow).join("");
+    const again = document.querySelector(`#mlist input[data-mkey="${CSS.escape(key)}"]`);
+    if (again) again.focus();
+    $("mod-said").textContent = on
+      ? `${name} is switched on${m.waiting ? `: its ${m.waiting} waiting rounds are back in the queue` : ""}.`
+      : `${name} is switched off${m.waiting ? `: its ${m.waiting} waiting rounds are skipped` : ""}, and nothing new is queued for it.`;
+    poll();
+  } catch (e) { t.checked = !on; t.disabled = false; if (err) err.textContent = "Couldn't switch it: " + e.message; }
+});
 
 async function openSettings() {
   try {
@@ -1099,6 +1182,7 @@ document.addEventListener("click", async (ev) => {
   const act = b.dataset.act;
   if (act === "theme") return setTheme(b.dataset.v);
   if (act === "settings") return openSettings();
+  if (act === "models") return openModels();
   if (act === "focus") return setFocus(!focused());
   if (act === "del-ask") { confirmDel = b.dataset.k; render(); const y = document.querySelector('[data-act="del-no"]'); if (y) y.focus(); return; }
   if (act === "del-no") { confirmDel = null; render(); return; }
