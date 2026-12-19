@@ -22,7 +22,7 @@ Model-made code runs on its own site, `model-wars-runs.snoaper.workers.dev`, not
 Every request for `/model-wars/catalog.json` goes through the Worker:
 
 1. It fetches the site's own catalog from `snoaper-uk.pages.dev`.
-2. It adds every listed pipeline card to its round, after the site's own results.
+2. It adds every listed pipeline card to its round, after the site's own results. Each card says when its run finished (`completedAt`), and the page shows its age from that; cards listed before that field existed get the time they were listed.
 3. It checks the whole result with the same rules the page's `readCatalog` uses.
 
 If anything fails, visitors get the site's catalog unchanged. The response header `x-model-wars-runs` says which they got: `static` or `merged N`.
@@ -147,9 +147,9 @@ Only when all of these hold does the pipeline delete the local bundle, then writ
 
 ## Tests
 
-- `python3 tests/upload_test.py` runs the pipeline's upload against [tests/mock_site.py](../tests/mock_site.py), a stand-in for the Worker. It uses made-up bundles and covers 50 checks, including settings: listed, not listed, changed round prompt, card missing from the catalog, corrupt storage, wrong token, unsafe paths, unlisting and `set-token`.
+- `python3 tests/upload_test.py` runs the pipeline's upload against [tests/mock_site.py](../tests/mock_site.py), a stand-in for the Worker. It uses made-up bundles and covers 51 checks, including settings: listed, not listed, changed round prompt, card missing from the catalog, corrupt storage, wrong token, unsafe paths, unlisting and `set-token`.
 - `python3 tests/cloudflare_test.py` runs the four publishing steps against stand-ins for Cloudflare's tool and the Keychain: 24 checks, touching no Cloudflare account.
-- `jsc -m tests/worker_test.mjs` runs the Worker's catalog rules, path checks and standalone mode in macOS's own JavaScript engine: 29 checks. `jsc` is at `/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc`.
+- `jsc -m tests/worker_test.mjs` runs the Worker's catalog rules, path checks, result dates and standalone mode in macOS's own JavaScript engine: 33 checks. `jsc` is at `/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc`.
 
 ## Redeploying the Worker
 

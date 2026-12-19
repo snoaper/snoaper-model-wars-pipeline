@@ -158,6 +158,7 @@ def card(record, round_, title, play_url):
         "title": title or (record.get("prompt") or {}).get("title") or "Untitled build",
         "kind": SECTION_KINDS.get(round_.get("section") or "games", "Project"),
         "url": play_url,
+        "completedAt": (record.get("timing") or {}).get("finished_at"),
         "seconds": round(elapsed) if isinstance(elapsed, (int, float)) else None,
         "tokens": tokens.get("total") if isinstance(tokens.get("total"), int) else None,
         "costMicros": round(usd * 1_000_000) if isinstance(usd, (int, float)) else None,

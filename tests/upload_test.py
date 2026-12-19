@@ -116,7 +116,7 @@ def bundle(run_id, prompt_text, round_id=None, title="Gravity Flip", page="index
         "model": {"id": "qwen4:35b-a3b", "name": "qwen4:35b-a3b", "quantization": "nvfp4"},
         "effort": {"requested": "high"},
         "engine": {"name": "ollama", "version": "0.40.24", "backend": "MLX", "context_length": 131072},
-        "timing": {"elapsed_seconds": 187.59},
+        "timing": {"elapsed_seconds": 187.59, "finished_at": "2026-12-19T10:03:08.120Z"},
         "tokens": {"input": 514714, "cached_input": 504914, "output": 25514, "total": 540228},
         "cost": {"api_equivalent_usd": 0.0113, "price_basis": "OpenRouter list price for qwen/qwen4-35b-a3b"},
         "build": {"files": [{"path": n, "bytes": len(b), "sha256": sha(b)} for n, b in build.items()],
@@ -156,6 +156,8 @@ check("the card names the model, effort, machine and harness",
       card and (card["model"], card["effort"], card["buildMachine"], card["harness"]) ==
       ("Qwen4 35B-A3B", "High", "MAC-01", "Codex → Ollama"), card)
 check("the card's title is the build's <title>", card and card["title"] == "Gravity Flip", card)
+check("the card says when its run finished, for its age on the page",
+      card and card.get("completedAt") == "2026-12-19T10:03:08.120Z", card)
 check("the card's link is the build's play address", card and card["url"] == f"http://127.0.0.1:{port}/play/{b.name}/")
 check("the build's files are stored", (store / b.name / "build" / "js" / "game.js").read_bytes() == b"console.log('flip')\n")
 check("the local copy is deleted", not b.exists() and got.get("local_copy_deleted") is True)

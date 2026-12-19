@@ -12,7 +12,7 @@ if (typeof URL === "undefined") {
   };
 }
 import { merge, validateCatalog, cleanResult, resultLink, validId, segments, validRunId, validBuildPath,
-         normalisePrompt, taskOf, BOUNDARY_START, contentType, hex, roundsOnly } from "../site-worker/worker.js";
+         normalisePrompt, taskOf, BOUNDARY_START, contentType, hex, roundsOnly, listingOf } from "../site-worker/worker.js";
 
 let passed = 0, failed = 0;
 function check(name, fn) {
@@ -91,6 +91,25 @@ check("the results page builds its cards without innerHTML", () => src.indexOf("
 check("the entry file exports only the handler", () => {
   const entry = read("site-worker/index.js");
   return /export default worker;/.test(entry) && (entry.match(/export /g) || []).length === 1;
+});
+
+// When each result was made (added 19 December 2026), for its age on the page
+check("a card keeps when it was made, as a time or a date", () =>
+  cleanResult({ ...card, completedAt: "2026-12-19T12:04:31.250Z" }).completedAt === "2026-12-19T12:04:31.250Z"
+  && cleanResult({ ...card, completedAt: " 2026-12-17 " }).completedAt === "2026-12-17"
+  && !("completedAt" in cleanResult(card)) && !("completedAt" in cleanResult({ ...card, completedAt: "" })));
+check("a card with a date that isn't one is refused", () =>
+  ["17/12/2026", "2026-02-30", "soon", 20261217].every((d) => throws(() => cleanResult({ ...card, completedAt: d }), d)));
+check("an older card without a date gets the time it was listed; a dated card keeps its own", () => {
+  const old = listingOf({ round_id: "r", listing_json: JSON.stringify(card), published_at: "2026-12-19T13:00:00.000Z" });
+  const dated = listingOf({ round_id: "r", listing_json: JSON.stringify({ ...card, completedAt: "2026-12-18T09:00:00.000Z" }),
+                            published_at: "2026-12-19T13:00:00.000Z" });
+  return old.result.completedAt === "2026-12-19T13:00:00.000Z" && dated.result.completedAt === "2026-12-18T09:00:00.000Z"
+    && old.round === "r";
+});
+check("a merged catalog with dated cards passes the site's rules", () => {
+  const m = merge(fresh(), [{ round: "one-prompt-youtube-games", result: cleanResult({ ...card, completedAt: "2026-12-19" }) }]);
+  return validateCatalog(m.catalog) && m.added === 1;
 });
 
 print("\n" + passed + " passed, " + failed + " failed");

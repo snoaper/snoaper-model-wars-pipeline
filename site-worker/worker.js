@@ -136,10 +136,10 @@ async function catalog(request, env) {
     const data = JSON.parse(text);
     const removed = alone ? 0 : removeSiteResults(data);
     const rows = (await env.DB.prepare(
-      "SELECT round_id, listing_json FROM runs WHERE published_at IS NOT NULL AND unpublished_at IS NULL " +
+      "SELECT round_id, listing_json, published_at FROM runs WHERE published_at IS NOT NULL AND unpublished_at IS NULL " +
       "ORDER BY published_at, run_id").all()).results || [];
     if (rows.length || removed) {
-      const listings = rows.map(function (r) { return { round: r.round_id, result: JSON.parse(r.listing_json) }; });
+      const listings = rows.map(listingOf);
       const merged = merge(data, listings);
       validateCatalog(merged.catalog);
       body = JSON.stringify(merged.catalog);
@@ -179,6 +179,14 @@ export function removeSiteResults(data) {
 
 // Adds each published listing to its round, after the site's own results. A listing whose round has gone, or
 // whose id the site now uses, is left out.
+// A stored listing as the catalog shows it. Cards listed before 19 December 2026 have no completedAt: they get the
+// time they were listed, which for those runs was the same day they ran.
+export function listingOf(row) {
+  const result = JSON.parse(row.listing_json);
+  if (!result.completedAt && row.published_at) result.completedAt = row.published_at;
+  return { round: row.round_id, result: result };
+}
+
 export function merge(data, listings) {
   let added = 0;
   for (const listing of listings) {
@@ -200,6 +208,19 @@ function readText(value, label) {
 
 export function validId(value) {
   return typeof value === "string" && /^[a-z0-9-]{1,140}$/.test(value);
+}
+
+// When a result was made: a date (2026-12-17) or an ISO time (2026-12-19T11:41:12Z). Optional.
+const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+
+export function readDate(value, label) {
+  if (value === null || value === undefined || (typeof value === "string" && !value.trim())) return null;
+  const match = typeof value === "string" && DATE_PATTERN.exec(value.trim());
+  const day = match && new Date(Date.UTC(+match[1], +match[2] - 1, +match[3]));
+  if (!match || day.getUTCMonth() !== +match[2] - 1 || day.getUTCDate() !== +match[3] || isNaN(Date.parse(value.trim()))) {
+    throw new Error((label || "Completed date") + " must be a date such as 2026-12-17.");
+  }
+  return value.trim();
 }
 
 function readMetric(value, label) {
@@ -249,6 +270,8 @@ export function cleanResult(result) {
   if (nonEmpty(result.buildMachine)) out.buildMachine = result.buildMachine.trim();
   if (nonEmpty(result.effort)) out.effort = result.effort.trim();
   if (nonEmpty(result.thumbnail)) out.thumbnail = resultLink(result.thumbnail);
+  const completedAt = readDate(result.completedAt);
+  if (completedAt) out.completedAt = completedAt;
   out.seconds = seconds;
   if (hasBounds) {
     out.secondsLowerBound = low;
@@ -585,4 +608,4 @@ function json(status, value) {
 
 const RESULTS_PAGE = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Model Wars results</title>\n<style>\n*{box-sizing:border-box}\nbody{margin:0;font-family:Inter,system-ui,-apple-system,sans-serif;background:#0b0f17;color:#e5e7eb;overflow-wrap:break-word}\nmain{max-width:1400px;margin:0 auto;padding:28px 20px 60px}\nh1{font-size:32px;margin:0 0 6px}\n.lead{color:#9aa4b2;margin:0 0 28px;line-height:1.5}\n.lead a{color:#93c5fd}\n.round{display:grid;grid-template-columns:minmax(220px,320px) 1fr;gap:20px;padding:22px 0;border-top:1px solid #253043}\n@media (max-width:760px){.round{grid-template-columns:1fr}}\n.round h2{font-size:18px;margin:0 0 8px}\n.kind{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#4ade80}\n.prompt{font-size:14px;color:#cbd5e1;line-height:1.5;white-space:pre-wrap;max-height:220px;overflow:auto}\n.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;align-content:start}\n.card{background:#121826;border:1px solid #253043;border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0}\n.card img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;background:#1a2232}\n.card h3{font-size:16px;margin:0}\n.meta{font-size:13px;color:#9aa4b2;margin:0;line-height:1.5}\n.play{display:inline-block;text-align:center;padding:10px;border-radius:10px;background:#4ade80;color:#052e16;font-weight:700;text-decoration:none}\n.empty{color:#9aa4b2;font-size:14px}\n</style>\n</head>\n<body>\n<main>\n<h1>Model Wars results</h1>\n<p class=\"lead\">Local AI models given the same prompt, run and measured by the <a href=\"https://github.com/snoaper/snoaper-model-wars-pipeline\">Snoaper Model Wars Pipeline</a>. The rounds are <a href=\"https://snoaper.uk/model-wars/\">snoaper.uk's</a>, so these results can be compared with theirs.</p>\n<div id=\"rounds\"><p class=\"empty\">Loading\u2026</p></div>\n</main>\n<script src=\"/model-wars/page.js\"></script>\n</body>\n</html>\n";
 
-const RESULTS_SCRIPT = "\"use strict\";\n(function () {\n  function el(tag, cls, text) {\n    var e = document.createElement(tag);\n    if (cls) e.className = cls;\n    if (text != null) e.textContent = text;\n    return e;\n  }\n  function num(x) { return x == null ? \"\" : Number(x).toLocaleString(); }\n  function dur(s) { if (s == null) return \"\"; var m = Math.floor(s / 60), x = s % 60; return m + \"m \" + (x < 10 ? \"0\" : \"\") + x + \"s\"; }\n  function safe(u) { try { var x = new URL(u, location.href); return x.origin === location.origin ? x.href : \"\"; } catch (e) { return \"\"; } }\n  var box = document.getElementById(\"rounds\");\n  fetch(\"/model-wars/catalog.json\", { cache: \"no-store\" }).then(function (r) { return r.json(); }).then(function (data) {\n    box.textContent = \"\";\n    var rounds = (data.rounds || []).filter(function (r) { return r && (r.results || []).length; });\n    if (!rounds.length) { box.appendChild(el(\"p\", \"empty\", \"No results yet. They appear here once the pipeline uploads its first run.\")); return; }\n    rounds.forEach(function (r) {\n      var row = el(\"section\", \"round\");\n      var left = el(\"div\");\n      left.appendChild(el(\"div\", \"kind\", r.section || \"\"));\n      left.appendChild(el(\"h2\", null, r.title || r.id));\n      left.appendChild(el(\"div\", \"prompt\", r.prompt || \"\"));\n      row.appendChild(left);\n      var cards = el(\"div\", \"cards\");\n      (r.results || []).forEach(function (x) {\n        var c = el(\"article\", \"card\");\n        var shot = safe(x.thumbnail || \"\");\n        if (shot) { var img = el(\"img\"); img.alt = \"\"; img.loading = \"lazy\"; img.addEventListener(\"error\", function () { img.remove(); }); img.src = shot; c.appendChild(img); }\n        c.appendChild(el(\"h3\", null, x.model || \"\"));\n        c.appendChild(el(\"p\", \"meta\", [x.title, [x.harness, x.effort ? \"effort \" + x.effort : \"\"].filter(Boolean).join(\" \u00b7 \")].filter(Boolean).join(\" \u2014 \")));\n        c.appendChild(el(\"p\", \"meta\", [x.buildMachine, dur(x.seconds), x.tokens != null ? num(x.tokens) + \" tokens\" : \"\"].filter(Boolean).join(\" \u00b7 \")));\n        var href = safe(x.url || \"\");\n        if (href) { var a = el(\"a\", \"play\", \"Play\"); a.href = href; a.target = \"_blank\"; a.rel = \"noopener\"; c.appendChild(a); }\n        cards.appendChild(c);\n      });\n      row.appendChild(cards);\n      box.appendChild(row);\n    });\n  }).catch(function () { box.textContent = \"\"; box.appendChild(el(\"p\", \"empty\", \"Couldn't load the results.\")); });\n})();\n";
+const RESULTS_SCRIPT = "\"use strict\";\n(function () {\n  function el(tag, cls, text) {\n    var e = document.createElement(tag);\n    if (cls) e.className = cls;\n    if (text != null) e.textContent = text;\n    return e;\n  }\n  function num(x) { return x == null ? \"\" : Number(x).toLocaleString(); }\n  function dur(s) { if (s == null) return \"\"; var m = Math.floor(s / 60), x = s % 60; return m + \"m \" + (x < 10 ? \"0\" : \"\") + x + \"s\"; }\n  function age(d) { var p = String(d).slice(0, 10).split(\"-\"), n = new Date(); var k = Math.round((Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate()) - Date.UTC(+p[0], p[1] - 1, +p[2])) / 864e5); return k <= 0 ? \"made today\" : k === 1 ? \"1 day old\" : k + \" days old\"; }\n  function safe(u) { try { var x = new URL(u, location.href); return x.origin === location.origin ? x.href : \"\"; } catch (e) { return \"\"; } }\n  var box = document.getElementById(\"rounds\");\n  fetch(\"/model-wars/catalog.json\", { cache: \"no-store\" }).then(function (r) { return r.json(); }).then(function (data) {\n    box.textContent = \"\";\n    var rounds = (data.rounds || []).filter(function (r) { return r && (r.results || []).length; });\n    if (!rounds.length) { box.appendChild(el(\"p\", \"empty\", \"No results yet. They appear here once the pipeline uploads its first run.\")); return; }\n    rounds.forEach(function (r) {\n      var row = el(\"section\", \"round\");\n      var left = el(\"div\");\n      left.appendChild(el(\"div\", \"kind\", r.section || \"\"));\n      left.appendChild(el(\"h2\", null, r.title || r.id));\n      left.appendChild(el(\"div\", \"prompt\", r.prompt || \"\"));\n      row.appendChild(left);\n      var cards = el(\"div\", \"cards\");\n      (r.results || []).forEach(function (x) {\n        var c = el(\"article\", \"card\");\n        var shot = safe(x.thumbnail || \"\");\n        if (shot) { var img = el(\"img\"); img.alt = \"\"; img.loading = \"lazy\"; img.addEventListener(\"error\", function () { img.remove(); }); img.src = shot; c.appendChild(img); }\n        c.appendChild(el(\"h3\", null, x.model || \"\"));\n        c.appendChild(el(\"p\", \"meta\", [x.title, [x.harness, x.effort ? \"effort \" + x.effort : \"\"].filter(Boolean).join(\" \u00b7 \")].filter(Boolean).join(\" \u2014 \")));\n        c.appendChild(el(\"p\", \"meta\", [x.buildMachine, x.completedAt ? age(x.completedAt) : \"\", dur(x.seconds), x.tokens != null ? num(x.tokens) + \" tokens\" : \"\"].filter(Boolean).join(\" \u00b7 \")));\n        var href = safe(x.url || \"\");\n        if (href) { var a = el(\"a\", \"play\", \"Play\"); a.href = href; a.target = \"_blank\"; a.rel = \"noopener\"; c.appendChild(a); }\n        cards.appendChild(c);\n      });\n      row.appendChild(cards);\n      box.appendChild(row);\n    });\n  }).catch(function () { box.textContent = \"\"; box.appendChild(el(\"p\", \"empty\", \"Couldn't load the results.\")); });\n})();\n";
