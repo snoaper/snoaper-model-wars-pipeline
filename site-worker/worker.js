@@ -16,7 +16,8 @@
 const API = "/api/model-wars/runs";
 const CATALOG = "/model-wars/catalog.json";
 let SITE = "https://snoaper.uk";   // the site's address: SITE_ORIGIN in wrangler.toml, snoaper.uk if unset
-const SECTIONS = { games: "Game", images: "Image", audio: "Audio", video: "Video", engineering: "Project" };
+const SECTIONS = { games: "Game", images: "Image", audio: "Audio", video: "Video", engineering: "Project", design: "Design",
+  "digital-twin": "Digital twin" };
 let SITE_ORIGINS = ["https://snoaper.uk", "https://www.snoaper.uk"];
 
 let PLAY = "";   // standalone: builds play on the Worker's own address

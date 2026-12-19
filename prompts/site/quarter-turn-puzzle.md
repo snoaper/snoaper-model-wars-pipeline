@@ -1,12 +1,14 @@
 ---
 id: site-quarter-turn-puzzle
 category: games
-title: Quarter-Turn Puzzle (2D)
+title: 10-Level 2D Puzzle (Three.js)
 round: quarter-turn-puzzle
 wrapper: none
 internet: false
 source: https://snoaper.uk/model-wars/catalog.json
+inputs: three.module.js, three.core.js, three.license.txt
+inputs_sha256: d0b0daeeeed9e14a84eb5d1be875c12d89fd70c800b74f00d0380ec029b25988
 ---
-Make a 2D browser puzzle game where the board turns 90 degrees after every move.
+Make a 2D browser puzzle game in Three.js with at least 10 levels.
 
 This is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.

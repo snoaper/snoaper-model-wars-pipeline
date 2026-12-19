@@ -12,7 +12,8 @@ import zipfile
 
 from . import config
 
-SECTION_KINDS = {"games": "Game", "images": "Image", "audio": "Audio", "video": "Video", "engineering": "Project"}
+SECTION_KINDS = {"games": "Game", "images": "Image", "audio": "Audio", "video": "Video", "engineering": "Project",
+                 "design": "Design", "digital-twin": "Digital twin"}
 EFFORTS = {"none": "None", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High",
            "xhigh": "Extra High"}
 ENGINES = {"exo": "exo", "ollama": "Ollama", "chatgpt": "ChatGPT", "claude": "Claude", "google": "Google"}

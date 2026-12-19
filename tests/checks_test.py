@@ -1,6 +1,7 @@
 """Checks the engineering rounds' checks (mwp/checks.py, mwp/checks/*.js, app/check.swift) against stand-in builds
 in tests/check_pages/: a correct one must pass every check, and a wrong one (?wrong) must fail the checks it should.
-Serves the pages on 127.0.0.1 only. Needs this Mac's WebKit, like the screenshot tool.  Run: python3 tests/checks_test.py"""
+The round scripts are the retired engineering checks in tests/check_pages/checks/ (no live round has checks since
+20 December 2026). Serves the pages on 127.0.0.1 only. Needs this Mac's WebKit, like the screenshot tool.  Run: python3 tests/checks_test.py"""
 import functools
 import http.server
 import sys
@@ -10,6 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from mwp import checks  # noqa: E402
+
+checks.DIR = ROOT / "tests" / "check_pages" / "checks"
 
 passed = failed = 0
 

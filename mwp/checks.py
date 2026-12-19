@@ -1,6 +1,10 @@
 """Round checks: for rounds whose prompt gives inputs and asks for results that can be worked out (the engineering
 rounds), the pipeline checks each build before its card is listed, and the card says how many checks passed.
 
+No round has checks now: on 20 December 2026 the engineering prompts became open briefs that name no window.modelWars
+functions, so their checks were retired. They're kept in tests/check_pages/checks/, where tests/checks_test.py runs
+them to test this machinery. A round that names such functions again gets mwp/checks/<round>.js.
+
 A round's checks are mwp/checks/<round>.js, after mwp/checks/common.js. app/check.swift opens the build's public
 play address in a WebKit view nobody sees, lets it settle, and runs the script inside the page, where it drives the
 page's own controls and its window.modelWars functions (the prompt names them), works out the right answers itself,
@@ -16,16 +20,17 @@ from pathlib import Path
 from . import config
 
 DIR = Path(__file__).resolve().parent / "checks"
+COMMON = DIR / "common.js"
 SRC = config.PROJECT / "app" / "check.swift"
 BIN = config.DATA / "bin" / "mw-check"
 
 
 def has(round_id):
-    return bool(round_id) and (DIR / f"{round_id}.js").is_file()
+    return bool(round_id) and round_id != "common" and (DIR / f"{round_id}.js").is_file()
 
 
 def script(round_id):
-    return (DIR / "common.js").read_text() + "\n" + (DIR / f"{round_id}.js").read_text()
+    return COMMON.read_text() + "\n" + (DIR / f"{round_id}.js").read_text()
 
 
 def version(round_id):

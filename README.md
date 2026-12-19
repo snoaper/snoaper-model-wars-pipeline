@@ -159,8 +159,8 @@ Settings are saved in `data/settings.json`, which stays on your Mac.
 | `mwp/` | the pipeline: runs, queue, worker, checks, pricing, upload, settings and the dashboard server |
 | `mwp/engines/` | exo and Ollama |
 | `mwp/web/` | the dashboard page |
-| `app/` | the Mac app around the dashboard, the screenshot tool for game cards and the check tool for engineering rounds (Swift) |
-| `mwp/checks/` | each engineering round's automatic checks, run in the build's page (see [USAGE.md](docs/USAGE.md#uploading-to-snoaperuk)) |
+| `app/` | the Mac app around the dashboard, the screenshot tool for game cards and the check tool for round checks (Swift) |
+| `mwp/checks/` | automatic checks for a round whose prompt names functions to test, run in the build's page. No round has any now: the old engineering checks are kept in `tests/check_pages/checks/` (see [USAGE.md](docs/USAGE.md#uploading-to-snoaperuk)) |
 | `prompts/site/` | each Model Wars round's prompt, copied from snoaper.uk by `./mw prompts sync`, with its starter files in `inputs/` |
 | `isolation-block.txt` | the isolation rules added after every prompt |
 | `site-worker/` | the Cloudflare Worker that receives uploads, lists result cards and, set up from Settings, serves your own results page |
