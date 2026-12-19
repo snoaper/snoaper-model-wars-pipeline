@@ -108,7 +108,8 @@ def validate(record, bundle_dir):
     if None not in (t.get("input"), t.get("output"), t.get("total")) and t["input"] + t["output"] != t["total"]:
         problems.append("token total doesn't equal input + output")
     x = record.get("token_cross_check") or {}
-    if x and not x.get("matches"):
+    # matches is None only for a run stopped mid-turn, whose figures are the engine's own count (run.cross_check)
+    if x and (x.get("matches") is False or (x.get("matches") is None and record.get("status") == "complete")):
         problems.append(f"Codex's token totals don't match the engine's: {x}")
     if _get(record, ("effort", "verified")) is False:
         problems.append("effort sent to the engine differs from the effort requested")

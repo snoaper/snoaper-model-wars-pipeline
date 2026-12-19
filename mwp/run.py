@@ -41,6 +41,26 @@ def load_prompt(path):
     return meta, text.strip()
 
 
+STOPPED_NOTE = "Codex was stopped before it reported its totals"
+
+
+def cross_check(tokens, cross, finished):
+    """Codex's token totals against the engine's own count. Codex reports its totals only when a turn finishes, so a
+    run stopped mid-turn (no activity, its time limit, or a Codex error) has none: its figures are then the engine's
+    count of the requests that finished, and there's nothing to compare. Returns (tokens, token_cross_check)."""
+    if finished or tokens.get("input") is not None or tokens.get("output") is not None:
+        return tokens, {"engine_reported": cross,
+                        "matches": tokens.get("input") == cross["input_tokens"]
+                        and tokens.get("output") == cross["output_tokens"]
+                        and tokens.get("cached_input") == cross["cached_input_tokens"]}
+    if cross.get("input_tokens") is None or cross.get("output_tokens") is None:
+        return tokens, {"engine_reported": cross, "matches": False}
+    filled = dict(tokens, input=cross["input_tokens"], cached_input=cross.get("cached_input_tokens") or 0,
+                  output=cross["output_tokens"], source=f"the engine's count of the requests that finished: {STOPPED_NOTE}")
+    filled["total"] = filled["input"] + filled["output"]
+    return filled, {"engine_reported": cross, "matches": None, "note": f"nothing to compare: {STOPPED_NOTE}"}
+
+
 def stage_inputs(meta, workspace):
     """Copy the round's starter files (prompts.py fetched them from the site) into the workspace before the model
     starts. Returns {name: sha256}, so the files the model made can be told apart from the ones it was given."""
@@ -224,11 +244,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         record["isolation"]["first_request_cached_tokens"] = (
             ((first["usage"].get("input_tokens_details") or {}).get("cached_tokens") or 0) if first else None)
         cross = {k: engine_sum[k] for k in ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")}
-        record["token_cross_check"] = {
-            "engine_reported": cross,
-            "matches": tokens["input"] == cross["input_tokens"] and tokens["output"] == cross["output_tokens"]
-                       and tokens["cached_input"] == cross["cached_input_tokens"],
-        }
+        tokens, record["token_cross_check"] = cross_check(tokens, cross, bool(result["turn_completed"]))
 
         if result["timed_out"] and result["stopped_for"] == "no activity":
             status, detail = "stalled", f"stopped after {config.IDLE_STOP_MIN:g} minutes with no activity"
