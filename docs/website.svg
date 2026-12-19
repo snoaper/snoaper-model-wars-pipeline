@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 560" width="900" height="560" role="img" aria-label="The website side: the Mac uploads to the Worker's API, which stores files in R2 and listings in D1; visitors get the site's catalog plus listed cards, or the site's own catalog if anything fails; builds play on their own workers.dev site">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2937; }
+    .title { font-size: 26px; font-weight: 700; fill: #111827; }
+    .sub { font-size: 15px; fill: #6b7280; }
+    .lane { font-size: 12px; font-weight: 700; letter-spacing: 1px; fill: #6b7280; }
+    .h { font-size: 16.5px; font-weight: 700; text-anchor: middle; }
+    .hs { font-size: 13px; text-anchor: middle; }
+    .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; font-weight: 600; text-anchor: middle; }
+    .note { font-size: 13px; fill: #4b5563; }
+  </style>
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#6b7280"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="898" height="558" rx="18" fill="#ffffff" stroke="#e5e7eb" stroke-width="2"/>
+  <text class="title" x="40" y="52">The website side</text>
+  <text class="sub" x="40" y="80">One Worker beside snoaper.uk. The site's own code isn't changed.</text>
+
+
+  <!-- uploading a run -->
+  <text class="lane" x="40" y="110">UPLOADING A RUN</text>
+  <rect x="40" y="124" width="200" height="70" rx="14" fill="#f3f4f6" stroke="#9ca3af" stroke-width="1.5"/>
+  <text class="h" x="140" y="154" style="fill:#374151">This Mac</text>
+  <text class="hs" x="140" y="176" style="fill:#374151">after every checked run</text>
+  <rect x="330" y="124" width="250" height="70" rx="14" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+  <text class="h" x="455" y="154" style="fill:#1e40af">Upload API</text>
+  <text class="mono" x="455" y="176" style="fill:#1e40af">snoaper.uk/api/model-wars/runs</text>
+  <rect x="660" y="124" width="200" height="70" rx="14" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+  <text class="h" x="760" y="154" style="fill:#166534">Stored</text>
+  <text class="hs" x="760" y="176" style="fill:#166534">R2: files · D1: which are listed</text>
+  <line x1="244" y1="159" x2="326" y2="159" stroke="#6b7280" stroke-width="2.5" marker-end="url(#ar)"/>
+  <line x1="584" y1="159" x2="656" y2="159" stroke="#6b7280" stroke-width="2.5" marker-end="url(#ar)"/>
+  <path d="M42 224 l5 5 l9 -11" fill="none" stroke="#16a34a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="note" x="64" y="228">Read back and checked before the Mac deletes its copy</text>
+
+  <!-- showing the model wars page -->
+  <text class="lane" x="40" y="262">SHOWING THE MODEL WARS PAGE</text>
+  <rect x="40" y="276" width="200" height="70" rx="14" fill="#f3f4f6" stroke="#9ca3af" stroke-width="1.5"/>
+  <text class="h" x="140" y="306" style="fill:#374151">A visitor</text>
+  <text class="hs" x="140" y="328" style="fill:#374151">opens /model-wars/</text>
+  <rect x="330" y="276" width="250" height="70" rx="14" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+  <text class="h" x="455" y="306" style="fill:#1e40af">Catalog</text>
+  <text class="mono" x="455" y="328" style="fill:#1e40af">snoaper.uk/model-wars/catalog.json</text>
+  <rect x="660" y="276" width="200" height="70" rx="14" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+  <text class="h" x="760" y="306" style="fill:#166534">The site's catalog</text>
+  <text class="hs" x="760" y="328" style="fill:#166534">plus the listed cards</text>
+  <line x1="244" y1="311" x2="326" y2="311" stroke="#6b7280" stroke-width="2.5" marker-end="url(#ar)"/>
+  <line x1="584" y1="311" x2="656" y2="311" stroke="#6b7280" stroke-width="2.5" marker-end="url(#ar)"/>
+  <path d="M42 376 l5 5 l9 -11" fill="none" stroke="#16a34a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="note" x="64" y="380">Any problem, and visitors get the site's own catalog, unchanged</text>
+
+  <!-- playing a build -->
+  <text class="lane" x="40" y="414">PLAYING A BUILD</text>
+  <rect x="40" y="428" width="200" height="70" rx="14" fill="#f3f4f6" stroke="#9ca3af" stroke-width="1.5"/>
+  <text class="h" x="140" y="458" style="fill:#374151">A visitor</text>
+  <text class="hs" x="140" y="480" style="fill:#374151">presses Play on a card</text>
+  <rect x="330" y="428" width="250" height="70" rx="14" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+  <text class="h" x="455" y="458" style="fill:#1e40af">Build site</text>
+  <text class="mono" x="455" y="480" style="fill:#1e40af">model-wars-runs.snoaper.workers.dev</text>
+  <rect x="660" y="428" width="200" height="70" rx="14" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+  <text class="h" x="760" y="458" style="fill:#166534">The build</text>
+  <text class="hs" x="760" y="480" style="fill:#166534">straight from R2</text>
+  <line x1="244" y1="463" x2="326" y2="463" stroke="#6b7280" stroke-width="2.5" marker-end="url(#ar)"/>
+  <line x1="584" y1="463" x2="656" y2="463" stroke="#6b7280" stroke-width="2.5" marker-end="url(#ar)"/>
+  <path d="M42 528 l5 5 l9 -11" fill="none" stroke="#16a34a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="note" x="64" y="532">Its own site, so model code can't see snoaper.uk logins or votes</text>
+</svg>

@@ -1,0 +1,33 @@
+# The site end of the pipeline, on your own Cloudflare account: a Worker that receives uploads, keeps them in an R2
+# bucket and a D1 database, serves each build on its own workers.dev address, and adds listed results to your site's
+# catalog. Fill in every value marked "yours", then deploy from this folder: npx wrangler deploy
+# The steps are in docs/UPLOAD.md ("Your own site").
+name = "model-wars-runs"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true        # builds are played at https://model-wars-runs.<your workers.dev subdomain>.workers.dev
+preview_urls = false
+
+# Yours: replace example.com with your own domain, a zone on your Cloudflare account.
+routes = [
+  { pattern = "example.com/api/model-wars/runs", zone_name = "example.com" },
+  { pattern = "example.com/api/model-wars/runs/*", zone_name = "example.com" },
+  { pattern = "example.com/model-wars/catalog.json", zone_name = "example.com" },
+]
+
+[vars]
+SITE_ORIGIN = "https://example.com"                            # yours: your site
+PAGES_ORIGIN = "https://example.pages.dev"                     # yours: where your site's own files are served from
+PLAY_ORIGIN = "https://model-wars-runs.example.workers.dev"    # yours: this Worker's workers.dev address
+# Yours: the upload token's fingerprint. In the pipeline: Settings > Upload token > Make a token, then copy it here.
+# Until it's set, every upload gets 503. It's only a fingerprint; the token stays in your Mac's Keychain.
+UPLOAD_TOKEN_SHA256 = ""
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "model-wars-runs"      # make it first: npx wrangler r2 bucket create model-wars-runs
+
+[[d1_databases]]
+binding = "DB"
+database_name = "model-wars-runs"    # make it first: npx wrangler d1 create model-wars-runs
+database_id = ""                     # yours: the id that command prints

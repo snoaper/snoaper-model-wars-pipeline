@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 560" width="900" height="560" role="img" aria-label="What a run can reach: a sealed sandbox whose only way out is the engine proxy; the internet, your files, other runs and your Ollama app are blocked">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2937; }
+    .title { font-size: 26px; font-weight: 700; fill: #111827; }
+    .sub { font-size: 15px; fill: #6b7280; }
+    .h { font-size: 16px; font-weight: 700; }
+    .c { text-anchor: middle; }
+    .small { font-size: 12.5px; fill: #4b5563; }
+    .blocked { font-size: 13.5px; font-weight: 700; fill: #991b1b; text-anchor: middle; }
+    .icon { stroke: #b91c1c; stroke-width: 1.8; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <defs>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#16a34a"/>
+    </marker>
+    <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#4c7bd9"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="898" height="558" rx="18" fill="#ffffff" stroke="#e5e7eb" stroke-width="2"/>
+  <text class="title" x="40" y="52">What a run can reach</text>
+  <text class="sub" x="40" y="80">One way out, and it only talks to the model being tested.</text>
+
+  <!-- this Mac -->
+  <rect x="20" y="100" width="860" height="440" rx="16" fill="#f9fafb" stroke="#e5e7eb" stroke-width="1.5"/>
+  <text x="40" y="126" style="font-size:13px;font-weight:700;fill:#9ca3af;letter-spacing:1px">THIS MAC</text>
+
+  <!-- sandbox -->
+  <rect x="50" y="140" width="480" height="160" rx="14" fill="#eef3fd" stroke="#4c7bd9" stroke-width="3"/>
+  <rect x="70" y="164" width="18" height="14" rx="2.5" fill="#4c7bd9"/>
+  <path d="M73 164 v-4 a6 6 0 0 1 12 0 v4" stroke="#4c7bd9" stroke-width="2.5" fill="none"/>
+  <text class="h" x="98" y="177">Sealed sandbox</text>
+  <text class="small" x="230" y="177">new for every run, deleted afterwards</text>
+
+  <rect x="80" y="210" width="170" height="64" rx="10" fill="#ffffff" stroke="#4c7bd9" stroke-width="1.5"/>
+  <text class="h c" x="165" y="238">Codex CLI</text>
+  <text class="small c" x="165" y="259">fresh settings</text>
+  <line x1="252" y1="242" x2="326" y2="242" stroke="#4c7bd9" stroke-width="2" marker-end="url(#ab)"/>
+  <text class="small c" x="289" y="232">builds</text>
+  <rect x="330" y="210" width="180" height="64" rx="10" fill="#ffffff" stroke="#4c7bd9" stroke-width="1.5"/>
+  <text class="h c" x="420" y="238">Workspace</text>
+  <text class="small c" x="420" y="259">starts empty</text>
+
+  <!-- way out -->
+  <line x1="532" y1="195" x2="616" y2="195" stroke="#16a34a" stroke-width="3" marker-end="url(#ag)"/>
+  <text x="574" y="184" style="font-size:12.5px;font-weight:700;fill:#15803d;text-anchor:middle">only way out</text>
+  <rect x="620" y="150" width="240" height="92" rx="12" fill="#ecfdf3" stroke="#16a34a" stroke-width="2"/>
+  <text class="h c" x="740" y="180">Engine proxy</text>
+  <text class="small c" x="740" y="202">2 calls only · this model only</text>
+  <text class="small c" x="740" y="222">logs every request</text>
+  <line x1="740" y1="242" x2="740" y2="274" stroke="#16a34a" stroke-width="3" marker-end="url(#ag)"/>
+  <rect x="620" y="278" width="240" height="84" rx="12" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+  <text class="h c" x="740" y="306">The engine</text>
+  <text class="small c" x="740" y="327">exo, or the pipeline's own Ollama</text>
+  <text class="small c" x="740" y="346">runs the model being tested</text>
+
+  <!-- blocked -->
+  <g stroke="#dc2626" stroke-width="2" stroke-dasharray="5 5">
+    <line x1="105" y1="300" x2="105" y2="398"/>
+    <line x1="230" y1="300" x2="230" y2="398"/>
+    <line x1="355" y1="300" x2="355" y2="398"/>
+    <line x1="480" y1="300" x2="480" y2="398"/>
+  </g>
+  <g>
+    <circle cx="105" cy="349" r="13" fill="#ffffff" stroke="#dc2626" stroke-width="2"/>
+    <circle cx="230" cy="349" r="13" fill="#ffffff" stroke="#dc2626" stroke-width="2"/>
+    <circle cx="355" cy="349" r="13" fill="#ffffff" stroke="#dc2626" stroke-width="2"/>
+    <circle cx="480" cy="349" r="13" fill="#ffffff" stroke="#dc2626" stroke-width="2"/>
+  </g>
+  <g stroke="#dc2626" stroke-width="2.5" stroke-linecap="round">
+    <path d="M100 344 l10 10 M110 344 l-10 10"/>
+    <path d="M225 344 l10 10 M235 344 l-10 10"/>
+    <path d="M350 344 l10 10 M360 344 l-10 10"/>
+    <path d="M475 344 l10 10 M485 344 l-10 10"/>
+  </g>
+
+  <rect x="50" y="400" width="110" height="84" rx="12" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.5"/>
+  <circle class="icon" cx="105" cy="430" r="12"/>
+  <ellipse class="icon" cx="105" cy="430" rx="5.5" ry="12"/>
+  <line class="icon" x1="93" y1="430" x2="117" y2="430"/>
+  <text class="blocked" x="105" y="468">Internet</text>
+
+  <rect x="175" y="400" width="110" height="84" rx="12" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.5"/>
+  <path class="icon" d="M216 440 v-19 h9 l3 4 h14 v15 z"/>
+  <text class="blocked" x="230" y="468">Your files</text>
+
+  <rect x="300" y="400" width="110" height="84" rx="12" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.5"/>
+  <rect class="icon" x="341" y="418" width="18" height="14" rx="2"/>
+  <rect x="349" y="425" width="18" height="14" rx="2" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.8"/>
+  <text class="blocked" x="355" y="468">Other runs</text>
+
+  <rect x="425" y="400" width="110" height="84" rx="12" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.5"/>
+  <rect class="icon" x="468" y="417" width="24" height="10" rx="2"/>
+  <rect class="icon" x="468" y="430" width="24" height="10" rx="2"/>
+  <circle cx="473" cy="422" r="1.4" fill="#b91c1c"/><circle cx="473" cy="435" r="1.4" fill="#b91c1c"/>
+  <text class="blocked" x="480" y="468">Your Ollama</text>
+
+  <!-- proof -->
+  <rect x="620" y="400" width="240" height="84" rx="12" fill="#ffffff" stroke="#16a34a" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <circle cx="648" cy="430" r="13" fill="#16a34a"/>
+  <path d="M641 430 l5 5 l9 -10" stroke="#ffffff" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="670" y="435" style="font-size:15px;font-weight:700;fill:#15803d">Proven every run</text>
+  <text class="small" x="640" y="465">19 checks from inside the sandbox</text>
+
+  <text class="small" x="40" y="520" style="fill:#6b7280">Also blocked: this Mac's network address, and Codex's own web search, plugins, memory and other agents.</text>
+</svg>

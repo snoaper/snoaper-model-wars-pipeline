@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600" width="900" height="600" role="img" aria-label="The parts: the schedule and your commands start the worker, and the dashboard app watches it and steers the queue; the worker runs each job as one sealed run; the run talks to exo or Ollama; the worker uploads to snoaper.uk">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2937; }
+    .title { font-size: 26px; font-weight: 700; fill: #111827; }
+    .sub { font-size: 15px; fill: #6b7280; }
+    .row { font-size: 12px; font-weight: 700; fill: #9ca3af; letter-spacing: 1.5px; }
+    .h { font-size: 16px; font-weight: 700; }
+    .b { font-size: 15px; font-weight: 700; text-anchor: middle; }
+    .small { font-size: 12.5px; fill: #4b5563; }
+    .sc { font-size: 12.5px; fill: #4b5563; text-anchor: middle; }
+    .line { stroke: #6b7280; stroke-width: 2; fill: none; }
+  </style>
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#6b7280"/>
+    </marker>
+    <marker id="arb" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arp" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#9333ea"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="898" height="598" rx="18" fill="#ffffff" stroke="#e5e7eb" stroke-width="2"/>
+  <text class="title" x="40" y="52">The parts</text>
+  <text class="sub" x="40" y="80">What talks to what. Each part is one small file.</text>
+
+  <!-- start -->
+  <text class="row" x="40" y="133">START</text>
+  <rect x="150" y="106" width="170" height="44" rx="22" fill="#1f2937"/>
+  <text class="b" x="235" y="133" style="fill:#ffffff">06:00 schedule</text>
+  <rect x="335" y="106" width="170" height="44" rx="22" fill="#1f2937"/>
+  <text class="b" x="420" y="133" style="fill:#ffffff">You: mw commands</text>
+  <rect x="520" y="106" width="200" height="44" rx="22" fill="#2563eb"/>
+  <text class="b" x="620" y="133" style="fill:#ffffff">You: dashboard app</text>
+  <line class="line" x1="235" y1="150" x2="235" y2="188" marker-end="url(#ar)"/>
+  <line class="line" x1="420" y1="150" x2="420" y2="188" marker-end="url(#ar)"/>
+  <line x1="620" y1="150" x2="620" y2="188" stroke="#2563eb" stroke-width="2" stroke-dasharray="5 4" marker-start="url(#arb)" marker-end="url(#arb)"/>
+  <text class="small" x="610" y="176" style="fill:#1d4ed8;text-anchor:end">watches, reorders, retries</text>
+
+  <!-- snoaper.uk -->
+  <circle cx="752" cy="138" r="18" fill="#e9d5ff"/>
+  <circle cx="784" cy="122" r="27" fill="#e9d5ff"/>
+  <circle cx="818" cy="136" r="21" fill="#e9d5ff"/>
+  <rect x="752" y="134" width="66" height="22" fill="#e9d5ff"/>
+  <text x="785" y="146" style="font-size:14px;font-weight:700;fill:#7e22ce;text-anchor:middle">snoaper.uk</text>
+
+  <!-- worker -->
+  <text class="row" x="40" y="254">WORKER</text>
+  <rect x="150" y="190" width="710" height="116" rx="14" fill="#eef3fd" stroke="#4c7bd9" stroke-width="1.5"/>
+  <text class="h" x="170" y="216">Worker</text>
+  <text class="small" x="236" y="216">runs the queue, one job at a time</text>
+  <g fill="#ffffff" stroke="#93b4ec" stroke-width="1.5">
+    <rect x="170" y="230" width="155" height="60" rx="10"/>
+    <rect x="343" y="230" width="155" height="60" rx="10"/>
+    <rect x="516" y="230" width="155" height="60" rx="10"/>
+    <rect x="689" y="230" width="155" height="60" rx="10" stroke="#9333ea"/>
+  </g>
+  <text class="b" x="247" y="256">Queue</text><text class="sc" x="247" y="277">jobs and history</text>
+  <text class="b" x="420" y="256">Quiet check</text><text class="sc" x="420" y="277">fair timings</text>
+  <text class="b" x="593" y="256">Lock + recovery</text><text class="sc" x="593" y="277">one run at a time</text>
+  <text class="b" x="766" y="256">Upload</text><text class="sc" x="766" y="277">send, then read back</text>
+  <line x1="772" y1="228" x2="782" y2="166" stroke="#9333ea" stroke-width="2" marker-end="url(#arp)"/>
+
+  <line class="line" x1="505" y1="306" x2="505" y2="342" marker-end="url(#ar)"/>
+  <text class="small" x="516" y="329">each job</text>
+
+  <!-- one run -->
+  <text class="row" x="40" y="408">ONE RUN</text>
+  <rect x="150" y="344" width="710" height="116" rx="14" fill="#f7f9fc" stroke="#93b4ec" stroke-width="1.5"/>
+  <text class="h" x="170" y="370">One run</text>
+  <text class="small" x="240" y="370">sealed, checked, then wiped</text>
+  <g fill="#ffffff" stroke="#93b4ec" stroke-width="1.5">
+    <rect x="170" y="384" width="155" height="60" rx="10"/>
+    <rect x="343" y="384" width="155" height="60" rx="10"/>
+    <rect x="516" y="384" width="155" height="60" rx="10" stroke="#16a34a"/>
+    <rect x="689" y="384" width="155" height="60" rx="10"/>
+  </g>
+  <text class="b" x="247" y="410">Sandbox</text><text class="sc" x="247" y="431">sealed folder</text>
+  <text class="b" x="420" y="410">Codex CLI</text><text class="sc" x="420" y="431">does the work</text>
+  <text class="b" x="593" y="410">Engine proxy</text><text class="sc" x="593" y="431">the only way out</text>
+  <text class="b" x="766" y="410">Checks</text><text class="sc" x="766" y="431">before any delete</text>
+
+  <!-- engines -->
+  <line class="line" x1="420" y1="460" x2="330" y2="494" marker-end="url(#ar)"/>
+  <line class="line" x1="590" y1="460" x2="680" y2="494" marker-end="url(#ar)"/>
+  <text class="sc" x="505" y="484">routing picks one</text>
+  <text class="row" x="40" y="535">ENGINES</text>
+  <rect x="150" y="496" width="330" height="70" rx="14" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+  <text class="b" x="315" y="525">exo</text><text class="sc" x="315" y="548">preferred · tensor parallel from March</text>
+  <rect x="530" y="496" width="330" height="70" rx="14" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+  <text class="b" x="695" y="525">Ollama</text><text class="sc" x="695" y="548">for models exo can't run yet (Qwen 4)</text>
+</svg>

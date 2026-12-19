@@ -1,0 +1,9 @@
+# Runs, the queue, the ledger, downloaded price lists and built tools: this machine's own data
+data/
+# The working plan stays on the build machine
+PLAN.md
+__pycache__/
+*.pyc
+.DS_Store
+# This Mac's own Worker settings (the public template is site-worker/wrangler.toml)
+site-worker/*.local.toml

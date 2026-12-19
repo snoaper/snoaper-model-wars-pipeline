@@ -1,0 +1,947 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snoaper Model Wars Pipeline</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg)}
+.mw.light{--bg:#e6e7eb;--panel:#f4f4f6;--border:#d9dbe1;--text:#111827;--text2:#374151;--muted:#4b5563;--tile:#ececf0;--chip:#e6e7ec;--line:#e4e5ea;--empty:#dcdee4;--dash:#9ca3af;
+--blue:#1d4ed8;--blue-bg:#eff6ff;--blue-bd:#93c5fd;--green:#15803d;--green-bg:#dcfce7;--green-fg:#166534;--amber:#92400e;--amber-bg:#fef3c7;--red:#991b1b;--red-bg:#fee2e2;--stage:linear-gradient(160deg,#efeff3,#e7e8ee);--stage-edge:#cfd2dc;--stage-tile:#f6f6f8;--stage-tile-bd:#dcdee5}
+.mw.dark{--bg:#0b0f17;--panel:#121826;--border:#253043;--text:#e5e7eb;--text2:#cbd5e1;--muted:#9aa4b2;--tile:#1a2232;--chip:#222c3d;--line:#1f2937;--empty:#2a3446;--dash:#4b5563;
+--blue:#93c5fd;--blue-bg:#172554;--blue-bd:#1e40af;--green:#4ade80;--green-bg:#052e16;--green-fg:#86efac;--amber:#fcd34d;--amber-bg:#422006;--red:#fca5a5;--red-bg:#450a0a;--stage:linear-gradient(160deg,#141a2e,#0f1422);--stage-edge:#2a3354;--stage-tile:rgba(255,255,255,0.05);--stage-tile-bd:rgba(255,255,255,0.08)}
+.mw{--accent:#2563eb;--done:#16a34a;--ollama:#f59e0b;font-family:Inter,system-ui,-apple-system,sans-serif;color:var(--text);background:var(--bg);min-height:100vh;padding:24px 28px 40px;display:flex;flex-direction:column;gap:20px}
+@media (min-width:2400px){.mw{zoom:1.25}}
+/* No text may run over a border (asked 19 December): long words break, and any box can shrink to fit its container.
+   :where() adds no specificity, so a class that sets its own min-width (the tables) still wins. */
+.mw{overflow-wrap:break-word}
+.mw :where(div,span,p,a,button,li,h1,h2,h3,td,th,label,strong,section,article,header,ol,ul){min-width:0}
+.mw :where(button,.chip,.pill){max-width:100%;text-align:left}
+.mw a{color:var(--blue)}.mw a:hover{text-decoration-thickness:2px}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.muted{color:var(--muted)}.t2{color:var(--text2)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+h1,h2,h3,p{margin:0}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:12px}
+.ph{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 12px}
+.ph h2{font-size:15px;font-weight:600}
+.ph .aside{font-size:13px;color:var(--muted)}
+.chip{display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px}
+.c-green{background:var(--green-bg);color:var(--green-fg)}.c-grey{background:var(--chip);color:var(--text2)}.c-amber{background:var(--amber-bg);color:var(--amber)}
+.c-red{background:var(--red-bg);color:var(--red)}.c-blue{background:var(--blue-bg);color:var(--blue)}.c-accent{background:var(--accent);color:#fff}
+.scroller{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--dash) transparent;padding-right:8px;margin-right:-8px;border-radius:12px}
+.scroller::-webkit-scrollbar{width:8px}.scroller::-webkit-scrollbar-thumb{background:var(--dash);border-radius:4px}
+.scroller:focus-visible,button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+button{font-family:inherit}
+button.qb{width:44px;height:44px;display:flex;align-items:center;justify-content:center;border-radius:10px;border:1px solid var(--border);background:var(--panel);color:var(--text2);cursor:pointer}
+button.qb:hover:not(:disabled){background:var(--chip);color:var(--text)}button.qb:disabled{opacity:.35;cursor:default}
+button.del,button.plain{min-height:44px;padding:0 12px;display:inline-flex;align-items:center;gap:6px;border-radius:10px;font:600 13px Inter,system-ui,sans-serif;cursor:pointer}
+button.del{border:1px solid var(--red);background:transparent;color:var(--red)}button.del.solid{background:var(--red);color:var(--panel)}button.del:disabled{opacity:.35;cursor:default}
+button.plain{border:1px solid var(--border);background:var(--panel);color:var(--text)}
+button.plain:disabled{opacity:.4;cursor:default}
+button.plain:hover:not(:disabled){background:var(--chip)}
+button[aria-busy=true]{opacity:.6;cursor:progress}
+
+/* header */
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px}
+.hrow{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+h1{font-size:26px;font-weight:700;letter-spacing:-0.01em}
+.sitelink{min-height:44px;padding:0 16px;display:inline-flex;align-items:center;gap:8px;border-radius:999px;border:1px solid var(--border);background:var(--panel);color:var(--blue);font-size:14px;font-weight:600;text-decoration:none}
+.hsub{font-size:14px;color:var(--muted);margin-top:4px}
+.hchips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px;font-weight:500}
+.hchips .pill{padding:6px 12px;border-radius:999px}
+.pill.plainpill{background:var(--panel);color:var(--text2);border:1px solid var(--border)}
+/* Run, Stop after this run, Emergency stop */
+.ctl{min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--border);background:var(--panel);color:var(--text);font:600 13px Inter,system-ui,sans-serif;display:inline-flex;align-items:center;gap:7px;cursor:pointer}
+.ctl:hover{border-color:var(--dash)}
+.ctl.go{background:var(--done);border-color:var(--done);color:#fff;padding:0 20px}
+.ctl.danger{background:var(--red-bg);border-color:var(--red);color:var(--red)}
+.ctl.danger.solid{background:#dc2626;border-color:#dc2626;color:#fff}
+.ctl[aria-pressed=true]{background:var(--amber-bg);border-color:var(--amber);color:var(--amber)}
+.runpill{display:inline-flex;align-items:center;gap:7px;font-weight:700}
+.runpill i{width:8px;height:8px;border-radius:50%;background:currentColor;animation:mwpulse 1.6s ease-in-out infinite}
+@keyframes mwpulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.runpill i{animation:none}}
+.stopask{display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px;padding:4px 4px 4px 14px;border-radius:999px;background:var(--red-bg);color:var(--red);font-weight:600}
+.theme{display:flex;padding:3px;gap:2px;border-radius:999px;background:var(--chip)}
+.theme button{min-height:44px;padding:0 16px;border:0;border-radius:999px;cursor:pointer;display:flex;align-items:center;gap:6px;font:600 13px Inter,system-ui,sans-serif;background:transparent;color:var(--text2)}
+.theme button[aria-pressed=true]{background:var(--panel);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+
+/* milestones */
+.ms ol{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:10px}
+.ms li{flex:1 1 150px;display:flex;flex-direction:column;gap:8px}
+.bar6{height:6px;border-radius:3px;background:var(--empty)}
+
+/* columns */
+.cols{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+.col-q{flex:1 1 300px;min-width:0}
+.col-c{flex:2 1 560px;min-width:0;display:flex;flex-direction:column;gap:20px}
+.col-r{flex:1 1 300px;min-width:0;display:flex;flex-direction:column;gap:20px}
+
+/* queue */
+.job{border:1px solid var(--border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:7px}
+.job.run{border:2px solid var(--accent)}
+.jhead{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:12.5px;color:var(--muted)}
+.jhead b{color:var(--text)}
+.jt{font-size:15px;font-weight:700}
+.jr{font-size:13.5px;color:var(--text2)}
+.eng{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:8px;font-size:13.5px;font-weight:700;color:var(--text);border:2px solid var(--accent)}
+.eng i{width:10px;height:10px;border-radius:3px;background:var(--accent)}
+.eng.ollama{border-color:var(--ollama)}.eng.ollama i{background:var(--ollama)}
+.jmeta{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.ctx{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text2)}
+.ctx select{min-height:36px;padding:0 8px;border-radius:8px;border:1px solid var(--border);background:var(--panel);color:var(--text);font:500 13px Inter,system-ui,sans-serif}
+.onmac{font-size:12.5px;font-weight:600;color:var(--green);display:flex;align-items:center;gap:6px}
+.notmac{font-size:12.5px;font-weight:600;color:var(--amber);display:flex;align-items:center;gap:6px}
+.moves{display:flex;gap:6px;margin-top:4px}
+.act{display:inline-flex;align-items:center;gap:8px;align-self:flex-start;font-size:14px;font-weight:700;padding:6px 13px;border-radius:999px}
+.act i{width:9px;height:9px;border-radius:50%;background:currentColor}
+.qbar{display:block;height:5px;border-radius:3px;background:var(--empty);overflow:hidden}.qbar span{display:block;height:100%;background:var(--amber)}
+#q-wait{list-style:none;margin:0;padding:0;height:900px;flex:0 0 auto;display:flex;flex-direction:column;gap:12px}
+.empty{font-size:13.5px;color:var(--muted);padding:12px 2px;line-height:1.5}
+
+/* steps */
+.steps{padding:14px 22px 16px;gap:10px}
+.steps ol{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px 10px;font-size:12.5px}
+.steps li{flex:1 0 auto;min-width:70px;display:flex;flex-direction:column;gap:6px}
+.steps li .b{height:4px;border-radius:2px;background:var(--empty)}
+.steps li .l{color:var(--muted);font-weight:500}
+.steps li.d .b{background:var(--done)}.steps li.d .l{color:var(--green);font-weight:600}
+.steps li.c .b{background:var(--accent)}.steps li.c .l{color:var(--blue);font-weight:600}
+.steps li.x .b{background:var(--red)}.steps li.x .l{color:var(--red);font-weight:600}
+
+/* arena */
+.arena{container-type:inline-size;background:var(--stage);border:1px solid var(--stage-edge);border-radius:18px;padding:22px 26px 26px;display:flex;flex-direction:column;gap:20px}
+.atop{display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px;align-items:flex-start}
+.atitle{flex:1 1 340px;min-width:0;display:flex;flex-direction:column;gap:8px}
+.mtitle{font-size:32px;font-weight:700;line-height:1.1;letter-spacing:-0.01em}
+.round{font-size:17px;color:var(--text2)}
+.outcome{align-self:flex-start;margin-top:6px;font-size:15px;font-weight:700;padding:7px 14px;border-radius:999px}
+.pyr{flex:0 0 auto;width:390px;max-width:100%;display:flex;flex-direction:column;gap:8px}
+.pyr>span{font-size:14px;font-weight:600;color:var(--muted);text-align:center}
+.pyr ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px}
+.pyr li{height:54px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;background:var(--chip);color:var(--text)}
+.pyr li .k{font-size:11.5px;font-weight:600;opacity:.75}
+.pyr li .v{font-size:14px;font-weight:600;line-height:1.15}
+.pyr li.engine{background:var(--accent);color:#fff}.pyr li.engine.ollama{background:var(--ollama);color:#1c1300}
+.pyr li.engine .v{font-size:18px;font-weight:800}
+.pyr li.hw{background:var(--empty)}
+.pyr li.hw .v{display:inline-flex;align-items:center;gap:6px;font-weight:700}
+.pyr li.hw .tag{font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:5px;background:var(--chip);color:var(--text2)}
+.pyr li.hw .d{font-size:11.5px;line-height:1.2;opacity:.85}
+.prompt{background:var(--stage-tile);border:1px solid var(--stage-tile-bd);border-radius:16px;padding:16px 22px 20px;display:flex;flex-direction:column;gap:8px}
+.prompt h3{font-size:15px;font-weight:700;color:var(--muted)}
+.prompt p{white-space:pre-line;overflow-wrap:anywhere;line-height:1.45;font-weight:500;color:var(--text)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(max(230px,calc((100% - 28px) / 3)),1fr));gap:14px}
+.tile{background:var(--stage-tile);border:1px solid var(--stage-tile-bd);border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;gap:5px}
+.tile .k{font-size:14px;font-weight:600;color:var(--text2)}
+.tile .v{font-size:34px;font-weight:700;line-height:1.1}
+.tile .s{font-size:14px;color:var(--muted)}
+.tile .lo{font-size:14px;font-weight:700;color:var(--amber)}
+.tile .hi{font-size:14px;font-weight:700;color:var(--green)}
+.mbar{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--empty);margin:4px 0 2px}
+.mbar .m{background:var(--accent)}.mbar .c{background:var(--ollama)}
+.key{display:flex;align-items:center;gap:7px;font-size:14px;color:var(--text2)}
+.key i{flex:0 0 auto;width:9px;height:9px;border-radius:2px}
+.idle{padding:40px 10px;text-align:center;display:flex;flex-direction:column;gap:10px;align-items:center}
+.idle .mtitle{font-size:28px}
+
+/* folder */
+.folder{padding:20px 22px;gap:16px}
+.fbar{display:flex;height:18px;border-radius:9px;overflow:hidden;background:var(--empty)}
+.flegend{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:13px;color:var(--text2)}
+.flegend span{display:flex;align-items:center;gap:8px}
+.flegend i{width:12px;height:12px;border-radius:3px}
+.mt{border-collapse:separate;border-spacing:0;width:100%;min-width:760px;font-size:13.5px}
+.mt th,.mt td{border-bottom:1px solid var(--border);padding:12px;text-align:left}
+.mt thead th{font-size:12.5px;font-weight:600;color:var(--muted);padding:10px 12px}
+.mt tbody tr:last-child td,.mt tbody tr:last-child th{border-bottom:0}
+.mt .r{text-align:right}
+.delcell{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px}
+.warn{font-size:12.5px;color:var(--text2);text-align:right;max-width:340px}
+
+/* history */
+#hist-list{height:600px;display:flex;flex-direction:column;gap:12px}
+.he{border:1px solid var(--border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px}
+.he.bad{border-color:var(--red-bg);background:var(--stage-tile)}
+.he .t{font-size:15px;font-weight:600}
+.he .m{font-size:12.5px;color:var(--muted)}
+.he .why{font-size:13px;font-weight:600;color:var(--red)}
+.he .note{font-size:13px;color:var(--text2)}
+.hacts{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.hbtn{min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--border);background:var(--panel);color:var(--text);font:600 13px Inter,system-ui,sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:7px}
+.hbtn[aria-expanded=true]{background:var(--chip)}
+.hfig{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:2px}
+.hfig div{background:var(--stage-tile);border:1px solid var(--stage-tile-bd);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:3px}
+.hfig .k{font-size:12px;font-weight:600;color:var(--text2)}
+.hfig .v{font-size:18px;font-weight:700;line-height:1.2}
+.hfig .s{font-size:12px;color:var(--muted)}
+.hfig .lo{font-size:12px;font-weight:700;color:var(--amber)}.hfig .hi{font-size:12px;font-weight:700;color:var(--green)}
+.hfig .nr{font-size:15px;font-weight:600;color:var(--muted)}
+.retry{align-self:flex-start;min-height:40px;padding:0 16px;border-radius:10px;border:1px solid var(--border);background:var(--panel);color:var(--text);font:600 13.5px Inter,system-ui,sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+.small{font-size:12.5px;color:var(--muted);line-height:1.5}
+
+/* lifetime */
+.big{font-size:34px;font-weight:700;line-height:1.1}
+.ltiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}
+.ltiles div{background:var(--tile);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.ltiles span:first-child{font-size:12px;color:var(--muted)}.ltiles span:last-child{font-size:18px;font-weight:700}
+.lt{border-collapse:separate;border-spacing:0;width:100%;min-width:480px;font-size:13px}
+.lt th,.lt td{border-bottom:1px solid var(--border);padding:10px;text-align:right}
+.lt thead th{font-size:12px;font-weight:600;color:var(--muted);padding:8px 10px}
+.lt th[scope=row]{text-align:left;font-weight:600}
+.lt th[scope=row] span{display:block;font-size:11.5px;font-weight:400;color:var(--muted)}
+.lt tfoot th,.lt tfoot td{font-weight:700;border-bottom:0}
+.lt thead th:first-child{text-align:left}
+.payback{display:flex;justify-content:space-between;gap:12px;align-items:baseline;padding:10px 12px;border-radius:10px;background:var(--green-bg);color:var(--green-fg);font-size:13px;font-weight:600}
+
+/* focus: a hidden button in the Arena's top-right corner shows the Arena alone */
+.arena-wrap{position:relative}
+#focus-btn{position:absolute;top:4px;right:4px;width:48px;height:48px;padding:0;border:0;border-radius:12px;background:transparent;color:var(--muted);opacity:0;cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:2}
+#focus-btn:focus-visible{opacity:1;outline:2px solid var(--blue);outline-offset:-2px}
+.mw.focus{padding:16px}
+.mw.focus>header,.mw.focus>#ms,.mw.focus .col-q,.mw.focus .col-r,.mw.focus #steps,.mw.focus #folder{display:none}
+.mw.focus .col-c{flex:1 1 100%}
+.mw.focus .arena{min-height:calc(100vh - 32px)}
+/* Settings */
+.ctl.gear{padding:0 14px}
+dialog.sdlg{width:min(760px,94vw);max-height:90vh;padding:0;border:1px solid var(--border);border-radius:18px;background:var(--panel);color:var(--text);box-shadow:0 24px 60px rgba(0,0,0,.35)}
+dialog.sdlg::backdrop{background:rgba(8,12,20,.55)}
+.sdlg form{display:flex;flex-direction:column;gap:18px;padding:22px 24px 20px;max-height:90vh;overflow-y:auto}
+.sdlg .shead{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.sdlg h2{font-size:20px;font-weight:700}
+.sdlg fieldset{border:1px solid var(--border);border-radius:14px;margin:0;padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.sdlg legend{font-size:14px;font-weight:700;padding:0 6px}
+.sf{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600;color:var(--text2)}
+.sf input,.stok input{min-height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--border);background:var(--tile);color:var(--text);font:500 14px Inter,system-ui,sans-serif;width:100%}
+.sf input:focus-visible,.stok input:focus-visible,.scheck input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.sf small,.sdlg .note{font-weight:400;font-size:12.5px;color:var(--muted);line-height:1.5}
+.sgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.scheck{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;min-height:40px}
+.scheck input{width:20px;height:20px;accent-color:var(--accent)}
+.srow{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px 16px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.srow:last-child{border-bottom:0;padding-bottom:0}
+.srow > div:first-child{flex:1 1 300px;display:flex;flex-direction:column;gap:4px}
+.sbtns{display:flex;flex-wrap:wrap;gap:8px}
+.stok{display:flex;flex-wrap:wrap;gap:8px;width:100%}
+.stok input{flex:1 1 260px}
+.fpbox{width:100%;display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--tile)}
+.fpbox .mono{word-break:break-all}
+.serr{color:var(--red);font-size:13px;font-weight:600}
+.serr:empty{display:none}
+.sfoot{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);max-width:640px;padding:12px 18px;border-radius:12px;background:var(--text);color:var(--panel);font-size:14px;font-weight:600;box-shadow:0 6px 24px rgba(0,0,0,.25)}
+#toast:empty{display:none}
+</style>
+</head>
+<body>
+<div id="app" class="mw light">
+  <header id="hdr"></header>
+  <section id="ms" class="panel ms" aria-labelledby="ms-h"></section>
+  <div class="cols">
+    <section class="panel col-q" aria-labelledby="q-h">
+      <div class="ph"><h2 id="q-h">Queue</h2><span class="aside" id="q-count"></span></div>
+      <div id="q-run" aria-live="polite"></div>
+      <ol id="q-wait" class="scroller" aria-label="Waiting jobs" tabindex="0"></ol>
+    </section>
+    <div class="col-c">
+      <section id="steps" class="panel steps" aria-labelledby="steps-h"></section>
+      <div class="arena-wrap">
+        <button id="focus-btn" type="button" data-act="focus" aria-pressed="false" aria-label="Show only the Arena" title="Show only the Arena (Esc to go back)">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+        </button>
+        <section id="arena" class="arena" aria-labelledby="arena-h"></section>
+      </div>
+      <section id="folder" class="panel folder" aria-labelledby="mf-h"></section>
+    </div>
+    <div class="col-r">
+      <section class="panel" aria-labelledby="up-h">
+        <div class="ph"><h2 id="up-h">History</h2><span class="aside" id="up-aside">sent to your site, or failed</span></div>
+        <div id="hist-list" class="scroller" role="region" aria-label="History entries" tabindex="0"></div>
+        <p class="small">Listed runs get a card on the Model Wars page. Stored runs play on their own site. A failed run sends nothing; Retry puts it back at the top of the queue.</p>
+      </section>
+      <section id="life" class="panel" aria-labelledby="lt-h"></section>
+    </div>
+  </div>
+  <dialog id="settings" class="sdlg" aria-labelledby="set-h"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const num = (x) => (x == null ? "–" : Number(x).toLocaleString("en-GB"));
+const usd = (x) => (x == null ? "–" : "$" + (x < 1 ? Number(x).toFixed(4) : Number(x).toFixed(2)));
+const gb = (x) => (x == null ? "–" : Number(x).toFixed(1) + " GB");
+const pad = (v) => String(v).padStart(2, "0");
+const dur = (s) => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return h ? `${h}:${pad(m)}:${pad(x)}` : `${m}:${pad(x)}`; };
+const hhmm = (t) => { const d = new Date(t * 1000); return pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+const ENGINE = {exo: "exo", ollama: "Ollama"};
+// The site runs are sent to (Settings > Upload > Results page), by its host name.
+const siteHost = () => { try { return new URL(S.upload.site_page).host.replace(/^www\./, ""); } catch (e) { return "your site"; } };
+const ICON = {
+  gear: '<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  chart: '<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>',
+  copy: '<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
+  play: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>',
+  pause: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>',
+  stop: '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>',
+  ext: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
+  sun: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  moon: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>',
+  top: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14M12 20V9M7 13l5-5 5 5"/></svg>',
+  up: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>',
+  down: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
+  bottom: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20h14M12 4v11M7 11l5 5 5-5"/></svg>',
+  tick: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></svg>',
+  dl: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+  bin: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+  retry: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>',
+  mac: '<svg aria-hidden="true" width="17" height="13" viewBox="0 0 24 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="11" rx="1.5"/><path d="M1 16h22"/></svg>',
+};
+
+let S = null, skew = 0, online = true, confirmDel = null, confirmStop = false;
+const openFigs = new Set();   // History entries whose figures are open (the newest opens on its own)
+let figsSeeded = false;
+const HPROMPT = new Map();    // run_id -> the prompt its Prompt button copies
+const last = {};
+const now = () => Date.now() / 1000 + skew;
+
+function put(id, html) {
+  if (last[id] === html) return;
+  const el = $(id);
+  const a = document.activeElement;
+  if (a && el.contains(a) && a.tagName === "SELECT") return; // don't close a menu that's open
+  const keep = a && el.contains(a) && a.dataset && a.dataset.key;
+  const top = el.scrollTop;
+  el.innerHTML = html;
+  el.scrollTop = top;
+  last[id] = html;
+  if (keep) { const b = el.querySelector(`[data-key="${CSS.escape(keep)}"]`); if (b && !b.disabled) b.focus(); }
+}
+
+let toastTimer = null;
+function toast(text) { $("toast").textContent = text; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $("toast").textContent = ""; }, 6000); }
+
+async function copyText(t) {
+  // In the Mac app the app puts it on the clipboard; in a browser, the clipboard API, or the old way.
+  try { if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.mwp) { window.webkit.messageHandlers.mwp.postMessage({copy: t}); return; } } catch (e) {}
+  try { await navigator.clipboard.writeText(t); return; } catch (e) {}
+  const ta = document.createElement("textarea");
+  ta.value = t; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
+}
+
+async function post(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"content-type": "application/json", "x-mwp-dashboard": "1"}, body: JSON.stringify(body || {})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+  return j;
+}
+
+// ---------- theme ----------
+function setFocus(on) {
+  $("app").classList.toggle("focus", on);
+  const b = $("focus-btn");
+  b.setAttribute("aria-pressed", String(on));
+  b.setAttribute("aria-label", on ? "Show everything" : "Show only the Arena");
+  b.title = on ? "Show everything (Esc)" : "Show only the Arena (Esc to go back)";
+  try { localStorage.setItem("mw-focus", on ? "1" : "0"); } catch (e) {}
+  // In the Mac app, focus also sets the window to its focus size (and back); in a browser this does nothing.
+  try { window.webkit.messageHandlers.mwp.postMessage({ focus: on }); } catch (e) {}
+}
+const focused = () => $("app").classList.contains("focus");
+
+function setTheme(t) {
+  $("app").classList.remove("light", "dark");
+  $("app").classList.add(t);
+  try { localStorage.setItem("mw-theme", t); } catch (e) {}
+  document.documentElement.style.colorScheme = t;
+  delete last.hdr; render();
+}
+const theme = () => ($("app").classList.contains("dark") ? "dark" : "light");
+
+// ---------- pieces ----------
+function engChip(engine) {
+  return `<span class="eng ${engine === "ollama" ? "ollama" : ""}"><i></i>${esc(ENGINE[engine] || engine)}</span>`;
+}
+const titleOf = (model, effort, ctx) => [model, effort, ctx ? ctx + " context" : null].filter(Boolean).join(" · ");
+
+function activity(a) {
+  if (!a || !a.live) return "";
+  if (a.step !== "building") {
+    const words = {setup: "Loading the model", loaded: "Loading the model", sandbox: "Checking the sandbox", checks: "Checking the build", wipe: "Wiping the run", upload: "Sending to " + siteHost(), listed: "Listed"};
+    return `<span class="act c-blue"><i></i>${esc(words[a.step] || a.step)}</span>`;
+  }
+  const quiet = now() - (a.last_activity || a.building_started || a.started_at || now());
+  const limit = (S.idle_stop_min || 20) * 60;
+  if (quiet < 60) return `<span class="act c-green"><i></i>Active · last token ${Math.max(0, Math.round(quiet))} s ago</span>`;
+  const pct = Math.min(100, (quiet / limit) * 100).toFixed(1);
+  return `<span class="act c-amber"><i></i>Quiet for ${dur(quiet)} · stops at ${dur(limit)}</span>
+    <span class="qbar" role="img" aria-label="${dur(quiet)} of the ${S.idle_stop_min} quiet minutes before the run is stopped"><span style="width:${pct}%"></span></span>`;
+}
+
+// ---------- sections ----------
+function runControls() {
+  const w = S.worker || {};
+  if (!w.running) { confirmStop = false; return `<button type="button" class="ctl go" data-act="run" data-key="run">${ICON.play}Start</button>`; }
+  const what = w.kind === "starting" ? "Starting" : w.kind === "run" ? "Single run going" : "Running";
+  let h = `<span class="pill c-blue runpill"><i></i>${what}</span>`;
+  h += w.stop_after
+    ? `<button type="button" class="ctl" data-act="stop-after" data-v="off" data-key="sa" aria-pressed="true">${ICON.pause}Stopping after this run · Undo</button>`
+    : `<button type="button" class="ctl" data-act="stop-after" data-v="on" data-key="sa" aria-pressed="false">${ICON.pause}Stop after this run</button>`;
+  h += confirmStop
+    ? `<span class="stopask" role="group" aria-label="Emergency stop">Stop now? This run is thrown away and its job goes back in the queue.
+        <button type="button" class="ctl danger solid" data-act="estop-yes" data-key="esy">${ICON.stop}Stop now</button>
+        <button type="button" class="ctl" data-act="estop-no" data-key="esn">Cancel</button></span>`
+    : `<button type="button" class="ctl danger" data-act="estop-ask" data-key="es">${ICON.stop}Emergency stop</button>`;
+  return h;
+}
+
+function header() {
+  const m = S.machine || {}, e = S.engines || {}, u = S.upload || {}, sc = S.schedule || {};
+  const t = theme();
+  const up = u.ok ? `<span class="pill c-green">Upload connected${u.waiting ? " · " + u.waiting + " waiting" : ""}</span>`
+    : u.on === false ? `<span class="pill c-grey">Upload off</span>` : `<span class="pill c-amber" title="${esc(u.why || "")}">Upload not set up</span>`;
+  const link = u.site_page ? `<a class="sitelink" href="${esc(u.site_page)}" target="_blank" rel="noopener">${ICON.ext}${esc(u.site_page.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""))}<span class="sr"> (opens in a new tab)</span></a>` : "";
+  const sched = sc.installed ? `<span class="pill plainpill">Next daily run ${esc(sc.time)}${sc.loaded ? "" : " (not loaded)"}</span>` : `<span class="pill c-amber">No daily run</span>`;
+  const off = online ? "" : `<span class="pill c-red">Can't reach the pipeline</span>`;
+  return `<div><div class="hrow"><h1>Snoaper Model Wars Pipeline</h1>
+      ${link}</div>
+      <p class="hsub">${esc(m.tag || "MAC-01")} · exo ${esc(e.exo || "?")} and Ollama ${esc(e.ollama || "?")}</p></div>
+    <div class="hchips">${off}${up}${runControls()}${sched}
+      <button type="button" class="ctl gear" data-act="settings" data-key="set" aria-haspopup="dialog">${ICON.gear}Settings</button>
+      <div class="theme" role="group" aria-label="Screen">
+        <button type="button" data-act="theme" data-v="light" data-key="th-l" aria-pressed="${t === "light"}">${ICON.sun}Light</button>
+        <button type="button" data-act="theme" data-v="dark" data-key="th-d" aria-pressed="${t === "dark"}">${ICON.moon}Dark</button>
+      </div></div>`;
+}
+
+function milestones() {
+  const ms = S.milestones || [];
+  const done = ms.filter((m) => m.state === "done").length;
+  const next = ms.find((m) => m.state === "next");
+  return `<div class="ph"><h2 id="ms-h">Build milestones <span style="font-weight:500;color:var(--muted)">· ${done} of ${ms.length} done</span></h2>
+      ${next ? `<span style="font-size:13px;color:var(--blue);font-weight:600">Next: ${esc(next.name.toLowerCase())}</span>` : ""}</div>
+    <ol>${ms.map((m, i) => `<li><span class="bar6" style="background:${m.state === "done" ? "var(--done)" : m.state === "next" ? "var(--accent)" : "var(--empty)"}"></span>
+      <span style="font-size:13.5px;font-weight:600;${m.state === "later" ? "color:var(--text2)" : ""}">${i + 1} · ${esc(m.name)}</span>
+      <span style="font-size:12.5px;${m.state === "done" ? "color:var(--green)" : m.state === "next" ? "color:var(--blue);font-weight:600" : "color:var(--muted)"}">${esc(m.note)}</span></li>`).join("")}</ol>`;
+}
+
+function runningCard() {
+  const j = S.running, a = S.arena;
+  if (!j) return "";
+  const started = a && a.job_id === j.id && a.started_at ? " · started " + hhmm(a.started_at) : "";
+  return `<div class="job run" aria-label="Running now: job #${j.id}">
+    <div class="jhead"><span><b>Now</b> · Job #${j.id}${started}</span><span class="chip c-accent">In progress</span></div>
+    <span class="jt">${esc(titleOf(j.model, j.effort, (a && a.context_label) || j.context_label))}</span>
+    <span class="jr">${esc(j.round_title)}</span>
+    <div class="jmeta">${engChip(j.engine)}</div>
+    <div style="display:flex;flex-direction:column;gap:6px">${a && a.job_id === j.id ? activity(a) : ""}</div></div>`;
+}
+
+function waitingList() {
+  const w = S.waiting || [];
+  if (!w.length) return `<li class="empty">Nothing waiting. The daily run at ${esc((S.schedule || {}).time || "06:00")} queues new models.</li>`;
+  return w.map((j) => {
+    const chipClass = j.chip === "Next up" ? "c-blue" : j.chip === "Waiting" || j.chip === "Downloads first" ? "c-amber" : "c-grey";
+    const ctx = j.context_editable
+      ? `<label class="ctx">Context window<select data-ctx="${j.id}" data-key="ctx-${j.id}" aria-label="Context window for job #${j.id}">${(S.contexts || []).map((c) => `<option value="${c.tokens}"${c.tokens === j.context ? " selected" : ""}>${esc(c.label)} tokens</option>`).join("")}</select></label>`
+      : `<span class="ctx">Context ${esc(j.context_label)} · set by the model in ${esc(ENGINE[j.engine] || j.engine)}</span>`;
+    const where = j.on_mac ? `<span class="onmac">${ICON.tick}On this Mac · ${gb(j.size_gb)}</span>` : `<span class="notmac">${ICON.dl}Not on this Mac · downloads before its turn</span>`;
+    const again = j.retry_of ? `<span style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px"><span class="chip c-blue">Retry</span><span style="font-size:12.5px;color:var(--text2)">was ${esc(j.retry_of)}</span></span>` : "";
+    const btn = (where, label, dis) => `<button class="qb" type="button" data-act="move" data-id="${j.id}" data-v="${where}" data-key="mv-${j.id}-${where}" title="${label}" aria-label="${label}, job #${j.id}"${dis ? " disabled" : ""}>${ICON[where]}</button>`;
+    return `<li class="job">
+      <div class="jhead"><span><b class="num">${j.pos}</b> · Job #${j.id}</span><span class="chip ${chipClass}">${esc(j.chip)}</span></div>
+      ${again}
+      <span class="jt">${esc(titleOf(j.model, j.effort, j.context_label))}</span>
+      <span class="jr">${esc(j.round_title)}</span>
+      <div class="jmeta">${engChip(j.engine)}${j.need_gb ? `<span class="num" style="font-size:12.5px;color:var(--muted)">needs ${j.need_gb} GB memory</span>` : ""}</div>
+      ${ctx}${where}
+      ${j.detail && j.status === "waiting" ? `<span style="font-size:12.5px;color:var(--amber)">${esc(j.detail)}</span>` : ""}
+      <div class="moves" role="group" aria-label="Move job #${j.id}">${btn("top", "Move to the top", j.first)}${btn("up", "Move up one", j.first)}${btn("down", "Move down one", j.last)}${btn("bottom", "Move to the bottom", j.last)}</div>
+    </li>`;
+  }).join("");
+}
+
+const STEP_LABEL = {loaded: "Model loaded", sandbox: "Sandbox", building: "Building", checks: "Checks", wipe: "Wipe", upload: "Upload", listed: "Listed"};
+function steps() {
+  const a = S.arena;
+  if (!a) return `<div class="ph"><h2 id="steps-h">Steps</h2><span class="aside">no job running</span></div>`;
+  // Setup counts as part of loading the model (7 steps); older live records still list it, so it's folded in here too.
+  const list = (a.steps || Object.keys(STEP_LABEL)).filter((s) => s !== "setup");
+  const ended = a.step === "done";
+  const cur = ended ? a.reached : a.step;
+  const at = list.indexOf(cur === "setup" ? "loaded" : cur);
+  const out = a.outcome;
+  let doneCount = 0;
+  const items = list.map((s, i) => {
+    let cls = "", label = STEP_LABEL[s] || s;
+    if (s === "sandbox" && a.sandbox_checks) label = `Sandbox ${a.sandbox_checks}/${a.sandbox_checks}`;
+    if (!ended) cls = i < at ? "d" : i === at ? "c" : "";
+    else if (out === "listed") cls = "d";
+    else if (out === "stored") { cls = s === "listed" ? "" : "d"; if (s === "listed") label = "Not listed"; }
+    else if (out === "failed" || out === "not sent") { cls = i <= at ? "d" : i === at + 1 ? "x" : ""; if (i === at + 1) label = "Not sent"; }
+    else { cls = i < at ? "d" : i === at ? "x" : ""; }
+    if (cls === "d") doneCount++;
+    return `<li class="${cls}"><span class="b"></span><span class="l">${esc(label)}</span></li>`;
+  }).join("");
+  return `<div class="ph"><h2 id="steps-h">Job #${esc(a.job_id)} steps</h2><span class="aside">${doneCount} of ${list.length} done</span></div>
+    <ol aria-label="Job #${esc(a.job_id)} steps">${items}</ol>`;
+}
+
+function arena() {
+  const a = S.arena, m = S.machine || {}, e = S.engines || {};
+  if (!a) {
+    const n = (S.waiting || [])[0];
+    return `<div class="idle"><h2 id="arena-h" class="mtitle">Waiting for the next job</h2>
+      <span class="round">${n ? esc("Next: " + titleOf(n.model, n.effort, n.context_label) + " · " + n.round_title) : "The queue is empty"}</span></div>`;
+  }
+  const ended = a.step === "done";
+  const t0 = a.started_at || now();
+  const elapsed = (ended ? a.ended_at || now() : now()) - t0;
+  const eng = a.engine || {};
+  const isOllama = eng.name === "ollama";
+  const using = /llama/i.test(eng.backend || "") ? "GGML on Metal · GGUF files" : eng.name === "exo" ? "Apple MLX · 1 Mac for now" : "Apple MLX on Metal";
+  const codex = (e.codex || "").split(".").slice(0, 2).join(".");
+  const tok = a.tokens || {}, sp = a.speed || {}, mem = a.memory || {}, pk = a.peaks || {};
+  const total = m.memory_gb || 48;
+  const modelPct = mem.model_gb ? Math.min(100, (mem.model_gb / total) * 100).toFixed(1) : 0;
+  const ctxPct = mem.context_gb ? Math.min(100, (mem.context_gb / total) * 100).toFixed(1) : 0;
+  const task = a.task || "";
+  const n = task.length;
+  const size = n <= 200 ? 33 : n <= 600 ? 26 : n <= 1000 ? 21 : n <= 1600 ? 19 : n <= 2200 ? 16 : 15;
+  let banner = "";
+  if (ended) {
+    const h = (S.history || []).find((x) => x.run_id === a.run_id);
+    const play = h && h.play_url ? ` · <a href="${esc(h.play_url)}" target="_blank" rel="noopener">Play the build<span class="sr"> (opens in a new tab)</span></a>` : "";
+    const o = a.outcome;
+    const text = {listed: ["c-green", "Finished · listed on " + siteHost()], stored: ["c-green", "Finished · stored on " + siteHost()],
+      failed: ["c-red", "Failed · nothing was sent"], "not sent": ["c-amber", "Finished · not sent"], held: ["c-amber", "Held · its checks failed"],
+      error: ["c-red", "Stopped by an error"], stopped: ["c-amber", "Stopped · emergency stop"], blocked: ["c-amber", "Couldn't start"], waiting: ["c-amber", "Waiting to start"]}[o] || ["c-grey", "Finished"];
+    banner = `<span class="outcome ${text[0]}">${esc(text[1])}${play}</span>`;
+    if (["failed", "held", "error", "blocked", "not sent", "stopped"].includes(o) && a.outcome_detail) banner += `<span style="font-size:15px;font-weight:600;color:var(--text2)">${esc(a.outcome_detail.replace(/; nothing was sent$/, ""))}</span>`;
+  }
+  const speedMain = ended ? (sp.lowest != null ? sp.lowest + " tok/s" : "–") : (sp.now != null ? sp.now + " tok/s" : "–");
+  const memMain = ended ? gb(pk.memory_gb || mem.total_gb) : gb(mem.total_gb);
+  const gpuMain = ended ? `${pk.gpu_pct ?? "–"}% · ${pk.cpu_pct ?? "–"}%` : `${a.gpu_pct ?? "–"}% · ${a.cpu_pct ?? "–"}%`;
+  return `<div class="atop">
+      <div class="atitle"><h2 id="arena-h" class="mtitle">${esc(titleOf(a.model, a.effort_label, a.context_label))}</h2>
+        <span class="round">${esc(a.round_title || "")}</span>${banner}</div>
+      <div class="pyr" aria-label="Built on"><span>Built on</span>
+        <ol aria-label="Layers, top to bottom">
+          <li style="clip-path:polygon(28% 0,72% 0,79% 100%,21% 100%)"><span class="k">Agent</span><span class="v num">Codex CLI ${esc(codex)}</span></li>
+          <li class="engine ${isOllama ? "ollama" : ""}" style="clip-path:polygon(21% 0,79% 0,86% 100%,14% 100%)"><span class="k">Engine</span><span class="v num">${esc((ENGINE[eng.name] || eng.name || "") + " " + (eng.version || e[eng.name] || ""))}</span></li>
+          <li style="clip-path:polygon(14% 0,86% 0,93% 100%,7% 100%)"><span class="k">Using</span><span class="v num">${esc(using)}</span></li>
+          <li class="hw" style="clip-path:polygon(7% 0,93% 0,100% 100%,0% 100%)"><span class="k">Hardware</span>
+            <span class="v">${ICON.mac}${esc(m.name || "Mac")}<span class="tag num">${esc(m.tag || "MAC-01")}</span></span><span class="d num">${esc(m.detail || "")}</span></li>
+        </ol></div>
+    </div>
+    <div class="prompt"><h3>Prompt</h3><p style="font-size:${size}px">${esc(task)}</p></div>
+    <div class="tiles">
+      <div class="tile"><span class="k">Elapsed</span><span class="v num">${dur(elapsed)}</span><span class="s num">started ${hhmm(t0)}</span></div>
+      <div class="tile"><span class="k">Tokens</span><span class="v num">${num(tok.total)}</span><span class="s num">${num(tok.output)} written (out)</span><span class="s num">${num(tok.input)} read (in)</span></div>
+      <div class="tile"><span class="k">Output speed</span><span class="v num">${speedMain}</span><span class="s">${ended ? "lowest seen" : "latest request"}</span>
+        ${ended ? "" : `<span class="lo num">Lowest ${sp.lowest ?? "–"} tok/s</span>`}<span class="hi num">Highest ${sp.highest ?? "–"} tok/s</span></div>
+      <div class="tile"><span class="k">API-equivalent cost</span><span class="v num">${a.priced === false ? "Not priced" : usd(a.cost_usd)}</span><span class="s">${a.priced === false ? "OpenRouter doesn't list this model" : a.priced_later ? "OpenRouter list price, found after the run" : "OpenRouter list price"}</span></div>
+      <div class="tile"><span class="k">Memory</span><span class="v num">${memMain}</span>
+        <span class="mbar" role="img" aria-label="Model ${gb(mem.model_gb)} and context ${gb(mem.context_gb)}"><span class="m" style="width:${modelPct}%"></span><span class="c" style="width:${ctxPct}%"></span></span>
+        <span class="key num"><i style="background:var(--accent)"></i>Model ${gb(mem.model_gb)}</span>
+        <span class="key num"><i style="background:var(--ollama)"></i>Context ${gb(mem.context_gb)}</span>
+        ${ended ? `<span class="s">highest seen</span>` : `<span class="lo num">Peak ${gb(pk.memory_gb)}</span>`}</div>
+      <div class="tile"><span class="k">GPU · CPU</span><span class="v num">${gpuMain}</span><span class="s">${ended ? "highest seen" : "now"}</span>
+        ${ended ? "" : `<span class="lo num">Peak ${pk.gpu_pct ?? "–"}% · ${pk.cpu_pct ?? "–"}%</span>`}</div>
+    </div>`;
+}
+
+function folder() {
+  const f = S.folder || {};
+  if (f.error) return `<div class="ph"><h2 id="mf-h">Model folder</h2></div><p class="empty">Couldn't read the model folders: ${esc(f.error)}</p>`;
+  const lim = f.limit_gb || 600, used = f.used_gb || 0, ol = (f.by_engine || {}).ollama || 0, ex = (f.by_engine || {}).exo || 0;
+  const rows = (f.rows || []).map((r) => {
+    const key = r.engine + "|" + r.id;
+    const chip = {blue: "c-blue", amber: "c-amber", grey: "c-grey", green: "c-green"}[r.tone] || "c-grey";
+    let actions = "";
+    if (r.on_mac) {
+      if (confirmDel === key) {
+        actions = `<span class="warn">Frees ${gb(r.size_gb)}.${r.delete_note ? " " + esc(r.delete_note) : ""} This can't be undone; the model would need downloading again.</span>
+          <button class="del solid" type="button" data-act="del-yes" data-engine="${esc(r.engine)}" data-id="${esc(r.id)}" data-key="dy-${esc(key)}">Delete ${gb(r.size_gb)}</button>
+          <button class="plain" type="button" data-act="del-no" data-key="dn-${esc(key)}">Cancel</button>`;
+      } else {
+        actions = `<button class="del" type="button" data-act="del-ask" data-k="${esc(key)}" data-key="da-${esc(key)}" aria-label="Delete ${esc(r.model)}"
+          title="${r.can_delete ? "Delete this model" : esc(r.status) + ", so it can't be deleted now"}"${r.can_delete ? "" : " disabled"}>${ICON.bin}Delete</button>`;
+      }
+    }
+    return `<tr><th scope="row" style="font-weight:600">${esc(r.model)}</th><td class="t2">${esc(ENGINE[r.engine] || r.engine)}</td>
+      <td class="num r">${r.on_mac ? gb(r.size_gb) : "–"}</td><td class="t2">${esc(r.last_used)}</td>
+      <td><span class="chip ${chip}">${esc(r.status)}</span></td><td style="padding:8px 12px"><div class="delcell">${actions}</div></td></tr>`;
+  }).join("");
+  const w = f.where || {};
+  return `<div class="ph" style="gap:8px 24px"><div style="display:flex;flex-direction:column;gap:4px"><h2 id="mf-h">Model folder</h2>
+      <span class="mono muted">${esc(w.ollama || "~/.ollama/models")} · ${esc(w.exo || "~/.exo/models")}</span></div>
+      <span class="num" style="font-size:22px;font-weight:700">${used.toFixed(1)} GB <span style="font-size:15px;font-weight:500;color:var(--muted)">of ${lim} GB · ${(used / lim * 100).toFixed(1)}% full · ${(lim - used).toFixed(1)} GB free</span></span></div>
+    <div class="fbar" role="img" aria-label="${used.toFixed(1)} of ${lim} GB used"><span style="width:${(ol / lim * 100).toFixed(2)}%;background:var(--ollama)"></span><span style="width:${(ex / lim * 100).toFixed(2)}%;background:var(--accent)"></span></div>
+    <div class="flegend"><span><i style="background:var(--ollama)"></i>Ollama models · ${ol.toFixed(1)} GB</span><span><i style="background:var(--accent)"></i>exo models · ${ex.toFixed(1)} GB</span>
+      <span class="muted">Keeps under ${lim} GB: before a download that wouldn't fit, it removes the smallest model that frees enough room, never one a queued job needs.</span></div>
+    <div style="overflow-x:auto"><table class="mt"><thead><tr><th scope="col" style="width:24%">Model</th><th scope="col" style="width:9%">Engine</th><th scope="col" class="r" style="width:10%">Size</th>
+      <th scope="col" style="width:12%">Last used</th><th scope="col" style="width:21%">Status</th><th scope="col" style="width:24%"><span class="sr">Actions</span></th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="6" class="muted">No models yet.</td></tr>`}</tbody></table></div>`;
+}
+
+const ENGINE_FOR_PROMPT = {exo: "exo (Apple MLX)", ollama: "Ollama"};
+const NR = "not recorded";
+function figureLines(f, x) {
+  f = f || {};
+  const t = f.tokens || {};
+  const sp = (v) => (v == null ? null : v + " tok/s");
+  return [
+    "Elapsed: " + (f.elapsed_seconds == null ? NR : dur(f.elapsed_seconds) + " (" + f.elapsed_seconds + " s)"),
+    "Tokens: " + (t.total == null ? NR : `${num(t.total)} total, ${num(t.input)} read (in), ${num(t.output)} written (out)`),
+    "Output speed: " + (f.speed_lowest == null && f.speed_highest == null ? NR : `lowest ${sp(f.speed_lowest) || NR}, highest ${sp(f.speed_highest) || NR}`),
+    "API-equivalent cost: " + (f.cost_usd == null ? "not priced (no list price found)" : usd(f.cost_usd) + " at OpenRouter list prices"),
+    "Memory: " + (f.memory_peak_gb == null ? NR : `peak ${f.memory_peak_gb} GB (model ${f.memory_model_gb ?? "?"} GB, context ${f.memory_context_gb ?? "?"} GB)`),
+    "GPU · CPU: " + (f.gpu_peak_pct == null ? NR : `peak ${f.gpu_peak_pct}% GPU, ${f.cpu_peak_pct ?? "?"}% CPU`),
+  ];
+}
+
+function promptFor(x) {
+  // What the History's Prompt button copies: for Claude Code, pointing at the run's raw data. It fills in only what's
+  // missing and never changes a figure that's already recorded (asked for 19 December).
+  const failed = ["red", "amber"].includes(x.tone);
+  const facts = [
+    `Run: ${x.run_id}${x.job_id ? " (job #" + x.job_id + ")" : ""}, finished ${x.when}`,
+    `Model: ${x.model} on ${ENGINE_FOR_PROMPT[x.engine] || x.engine || "?"}, effort ${x.effort || "?"}${x.context_label ? ", " + x.context_label + " context" : ""}`,
+    `Round: ${x.round_title || "?"}`,
+    `Result: ${x.chip}${x.note ? " (" + x.note + ")" : ""}${x.title ? '. Its build is titled "' + x.title + '"' : ""}`,
+    x.play_url ? `Play: ${x.play_url}` : "Play: not sent, so there's no public build",
+  ];
+  const raw = [
+    `Project folder: ${S.project || "the Model Wars Pipeline folder (MWPProjectPath in ~/Applications/Snoaper Model Wars Pipeline.app/Contents/Info.plist)"}. Read README.md, docs/USAGE.md and PLAN.md there first. Paths below are inside it.`,
+    `Ledger: data/ledger.jsonl, every line with "run_id": "${x.run_id}" (the run line, facts, figures, the "uploaded" receipt).`,
+    `Run files, if still on this Mac: data/not-sent/${x.run_id}/, data/outbox/${x.run_id}/ or data/interrupted/${x.run_id}/ (run.json, requests.jsonl with each request's tokens and timings, events.jsonl, final-message.txt, first-request.json, codex-stderr.log).`,
+    x.play_url ? `The site's copy (the local one is deleted after upload): run.json and the same files, read through the pipeline's own upload code (mwp/upload.py, _request with GET "/${x.run_id}" and "/${x.run_id}/files/<name>"). It takes the upload token from the Keychain itself; never print or copy the token.` : null,
+    x.job_id ? `The job and its events: ./mw queue show ${x.job_id}` : null,
+  ].filter(Boolean);
+  const todo = failed ? [
+    "Find out why this run failed, from the raw data, and tell me the cause in plain words.",
+    "Fill in any figure above that says \"not recorded\" or \"not priced\", if the raw data holds what's needed. For a missing token price, find one: OpenRouter first, then the model maker's own API price, then other hosts (Together, Fireworks, DeepInfra); say where it came from.",
+    "Don't change any figure that's already recorded. Only fill in the missing ones. If you think a recorded one is wrong, tell me instead.",
+    "If the pipeline made a wrong assumption about this run (how it was classified, named or measured), investigate it and tell me what you'd correct.",
+  ] : [
+    "Tell me everything about this run from its raw data: what was built, how the build went, and anything odd.",
+    "Fill in any figure above that says \"not recorded\" or \"not priced\", if the raw data holds what's needed. For a missing token price, find one: OpenRouter first, then the model maker's own API price, then other hosts (Together, Fireworks, DeepInfra); say where it came from.",
+    "Don't change any figure that's already recorded. Only fill in the missing ones. If you think a recorded one is wrong, tell me instead.",
+    "If something about this run rests on a wrong assumption (how it was classified, named or measured), investigate it and correct it.",
+    "Then correct the upload: update this run's record on " + siteHost() + " with what you filled in, through the pipeline's own upload code, and check that it reads back correctly.",
+  ];
+  return [
+    `${failed ? "Investigate" : "Analyse"} this Model Wars Pipeline run. It ${failed ? "failed" : "worked"}.`,
+    "", ...facts, "", "Figures on the dashboard:", ...figureLines(x.figures, x).map((l) => "- " + l),
+    "", "The raw data:", ...raw.map((l) => "- " + l),
+    "", "What to do:", ...todo.map((l, i) => `${i + 1}. ${l}`),
+  ].join("\n");
+}
+
+function figuresBox(f) {
+  f = f || {};
+  const t = f.tokens || {};
+  const nr = `<span class="nr">Not recorded</span>`;
+  const speed = f.speed_lowest == null && f.speed_highest == null ? nr
+    : `<span class="v num">${f.speed_lowest ?? "–"} tok/s</span><span class="lo">Lowest ${f.speed_lowest ?? "–"}</span><span class="hi">Highest ${f.speed_highest ?? "–"}</span>`;
+  const mem = f.memory_peak_gb == null ? nr
+    : `<span class="v num">${f.memory_peak_gb} GB</span><span class="s num">Model ${f.memory_model_gb ?? "–"} GB · Context ${f.memory_context_gb ?? "–"} GB</span><span class="s">highest seen</span>`;
+  const gpu = f.gpu_peak_pct == null ? nr : `<span class="v num">${f.gpu_peak_pct}% · ${f.cpu_peak_pct ?? "–"}%</span><span class="s">highest seen</span>`;
+  return `<div class="hfig">
+    <div><span class="k">Elapsed</span>${f.elapsed_seconds == null ? nr : `<span class="v num">${dur(f.elapsed_seconds)}</span>`}</div>
+    <div><span class="k">Tokens</span>${t.total == null ? nr : `<span class="v num">${num(t.total)}</span><span class="s num">${num(t.output)} written (out)</span><span class="s num">${num(t.input)} read (in)</span>`}</div>
+    <div><span class="k">Output speed</span>${speed}</div>
+    <div><span class="k">API-equivalent cost</span>${f.cost_usd == null ? `<span class="v">Not priced</span><span class="s">No list price found</span>` : `<span class="v num">${usd(f.cost_usd)}</span><span class="s">OpenRouter list price</span>`}</div>
+    <div><span class="k">Memory</span>${mem}</div>
+    <div><span class="k">GPU · CPU</span>${gpu}</div>
+  </div>`;
+}
+
+function historyList() {
+  const h = S.history || [];
+  if (!h.length) return `<p class="empty">Nothing has finished yet.</p>`;
+  if (!figsSeeded && h[0].run_id) { openFigs.add(h[0].run_id); figsSeeded = true; }
+  return h.map((x) => {
+    if (x.run_id) HPROMPT.set(x.run_id, promptFor(x));
+    const chip = {green: "c-green", grey: "c-grey", amber: "c-amber", red: "c-red", blue: "c-blue"}[x.tone] || "c-grey";
+    const bad = x.tone === "red" || x.tone === "amber";
+    const facts = [x.model, ENGINE[x.engine] || x.engine, x.effort, x.round_title].filter(Boolean).join(" · ");
+    const head = x.title ? `<span class="t">${esc(x.title)}</span><span class="m">${esc(facts)}</span>`
+      : `<span class="t">${esc(titleOf(x.model, x.effort, x.context_label))}</span><span class="m">${esc([ENGINE[x.engine] || x.engine, x.round_title].filter(Boolean).join(" · "))}</span>`;
+    const figures = x.tokens ? `<span class="m num">${num(x.tokens)} tokens · ${x.cost_usd == null ? "not priced" : usd(x.cost_usd)}</span>` : "";
+    return `<article class="he${bad ? " bad" : ""}">
+      <div class="jhead"><span class="num mono">${esc(x.when)}${x.job_id ? " · Job #" + x.job_id : ""}</span><span class="chip ${chip}">${esc(x.chip)}</span></div>
+      ${head}${figures}
+      ${x.note ? `<span class="${x.tone === "red" ? "why" : "note"}">${esc(x.note)}</span>` : ""}
+      ${x.run_id && openFigs.has(x.run_id) ? figuresBox(x.figures) : ""}
+      <div class="hacts">
+        ${x.run_id ? `<button class="hbtn" type="button" data-act="figs" data-run="${esc(x.run_id)}" data-key="fg-${esc(x.run_id)}" aria-expanded="${openFigs.has(x.run_id)}">${ICON.chart}${openFigs.has(x.run_id) ? "Hide figures" : "Figures"}</button>` : ""}
+        ${x.run_id ? `<button class="hbtn" type="button" data-act="hprompt" data-run="${esc(x.run_id)}" data-key="hp-${esc(x.run_id)}" title="Copy a prompt for Claude Code to ${["red", "amber"].includes(x.tone) ? "investigate" : "analyse"} this run">${ICON.copy}Prompt</button>` : ""}
+        ${x.play_url ? `<a href="${esc(x.play_url)}" target="_blank" rel="noopener" style="font-size:13.5px;font-weight:600">Play the build<span class="sr"> (opens in a new tab)</span></a>` : ""}
+        ${x.can_retry ? `<button class="retry" type="button" data-act="retry" data-id="${x.job_id}" data-key="rt-${x.job_id}">${ICON.retry}Retry</button>` : ""}
+      </div>
+    </article>`;
+  }).join("");
+}
+
+function lifetime() {
+  const L = S.lifetime || {}, a = L.all || {}, m = S.machine || {};
+  const devs = (L.devices || []).slice();
+  if (!devs.find((d) => d.tag === "MAC-02")) devs.push({tag: "MAC-02", placeholder: true});
+  const row = (d) => d.placeholder
+    ? `<tr><th scope="row" style="color:var(--text2)">${esc(d.tag)}<span>arrives March</span></th><td class="muted">–</td><td class="muted">–</td><td class="muted">–</td><td class="muted">–</td><td class="muted">–</td></tr>`
+    : `<tr><th scope="row">${esc(d.tag)}<span>${esc(d.tag === m.tag ? m.name : "")}</span></th><td class="num" style="font-weight:600">${num(d.jobs)}</td>
+        <td class="num">${num(d.input)}</td><td class="num">${num(d.output)}</td><td class="num">${num(d.total)}</td><td class="num" style="font-weight:600">${usd(d.cost_usd)}</td></tr>`;
+  const pay = (L.devices || []).filter((d) => d.price_usd).map((d) => `<div class="payback"><span>${esc(d.tag)} paid back so far</span><span class="num">${usd(d.cost_usd)} of ${usd(d.price_usd)}</span></div>`).join("");
+  return `<div class="ph"><h2 id="lt-h">Lifetime totals</h2><span class="aside" style="font-size:12.5px">${L.since ? "since " + esc(L.since) + " · " : ""}real figures</span></div>
+    <div style="display:flex;flex-direction:column;gap:2px"><span class="big num">${usd(a.cost_usd || 0)}</span>
+      <span class="small">what these runs would have cost on an open-model API (OpenRouter list prices)</span></div>
+    <div class="ltiles"><div><span>Jobs done</span><span class="num">${num(a.jobs || 0)}</span></div><div><span>Read (in)</span><span class="num">${num(a.input || 0)}</span></div>
+      <div><span>Written (out)</span><span class="num">${num(a.output || 0)}</span></div><div><span>Total tokens</span><span class="num">${num(a.total || 0)}</span></div></div>
+    <div style="overflow-x:auto"><table class="lt"><thead><tr><th scope="col" style="width:27%">Device</th><th scope="col" style="width:10%">Jobs</th><th scope="col" style="width:15%">Read</th>
+      <th scope="col" style="width:15%">Written</th><th scope="col" style="width:15%">Total</th><th scope="col" style="width:18%">API cost</th></tr></thead>
+      <tbody>${devs.map(row).join("")}</tbody>
+      <tfoot><tr><th scope="row" style="border-top:1px solid var(--border)">All devices</th><td class="num" style="border-top:1px solid var(--border)">${num(a.jobs || 0)}</td>
+        <td class="num" style="border-top:1px solid var(--border)">${num(a.input || 0)}</td><td class="num" style="border-top:1px solid var(--border)">${num(a.output || 0)}</td>
+        <td class="num" style="border-top:1px solid var(--border)">${num(a.total || 0)}</td><td class="num" style="border-top:1px solid var(--border)">${usd(a.cost_usd || 0)}</td></tr></tfoot></table></div>
+    ${pay}`;
+}
+
+function render() {
+  if (!S) { put("hdr", `<div><h1>Snoaper Model Wars Pipeline</h1><p class="hsub">${online ? "Loading…" : "Can't reach the pipeline. Is mw dashboard running?"}</p></div>`); return; }
+  put("hdr", header());
+  put("ms", milestones());
+  put("q-count", `${S.running ? "1 running" : "nothing running"} · ${(S.waiting || []).length} waiting`);
+  put("q-run", runningCard());
+  put("q-wait", waitingList());
+  put("steps", steps());
+  put("arena", arena());
+  put("folder", folder());
+  put("hist-list", historyList());
+  put("life", lifetime());
+  put("up-aside", `sent to ${siteHost()}, or failed`);
+}
+
+// ---------- Settings ----------
+// Saved on this Mac in data/settings.json. Tokens go straight into the Keychain: the page never gets one back.
+let SET = null, setMode = {up: null, hf: null}, newFingerprint = null;
+const FIELDS = ["machine", "prompts_from", "upload_endpoint", "upload_catalog", "site_page", "codex", "exo_app", "ollama_app", "model_folder_limit_gb", "daily_at"];
+
+async function openSettings() {
+  try {
+    const r = await fetch("/api/settings", {cache: "no-store"});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    SET = await r.json();
+  } catch (e) { toast("Couldn't load the settings: " + e.message); return; }
+  setMode = {up: null, hf: null}; newFingerprint = null;
+  const d = $("settings");
+  d.innerHTML = settingsForm();
+  d.showModal();
+  const first = d.querySelector("#sf-upload_on");
+  if (first) first.focus();
+}
+
+function sfield(k, label, hint, type, extra) {
+  const st = SET.settings, df = SET.defaults;
+  return `<label class="sf" for="sf-${k}"><span>${label}</span>
+    <input id="sf-${k}" name="${k}" type="${type || "text"}" value="${esc(st[k] == null ? "" : st[k])}" placeholder="${esc(df[k] == null ? "" : df[k])}" spellcheck="false" autocomplete="off" autocapitalize="off" ${extra || ""}>
+    ${hint ? `<small>${hint}</small>` : ""}</label>`;
+}
+
+function signins() {
+  const u = SET.upload_token, h = SET.hf_token, addr = SET.settings.upload_endpoint;
+  const fpShort = u.fingerprint ? u.fingerprint.slice(0, 8) + "…" + u.fingerprint.slice(-8) : "";
+  let up = `<div class="srow"><div><strong>Upload token</strong>
+      <span class="note">Lets the pipeline send finished runs to your site. ${addr ? "For " + esc(u.for) + "." : "Fill in the upload address below and save first."}</span>
+      <span class="small">${u.set ? `<span class="chip c-green">Set</span> fingerprint <span class="mono">${esc(fpShort)}</span>${u.set_at ? " · " + esc(u.set_at.slice(0, 10)) : ""}` : `<span class="chip c-amber">Not set</span>`}</span></div>
+    <div class="sbtns">`;
+  if (setMode.up === "replace") {
+    up += `<span class="note" style="flex-basis:100%">Make a new token? Your site needs the new fingerprint before uploads work again.</span>
+      <button type="button" class="del solid" data-sact="up-make-yes">Make a new token</button><button type="button" class="plain" data-sact="up-cancel">Cancel</button>`;
+  } else if (setMode.up !== "own") {
+    up += u.set
+      ? `<button type="button" class="plain" data-sact="up-show">Show fingerprint</button><button type="button" class="plain" data-sact="up-replace">Replace…</button><button type="button" class="plain" data-sact="up-own">Use my own token</button>`
+      : `<button type="button" class="plain" data-sact="up-make" ${addr ? "" : "disabled"}>Make a token</button><button type="button" class="plain" data-sact="up-own" ${addr ? "" : "disabled"}>Use my own token</button>`;
+  }
+  up += `</div>`;
+  if (setMode.up === "own") up += `<div class="stok"><label class="sr" for="tok-up">Upload token</label><input id="tok-up" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the token">
+      <button type="button" class="plain" data-sact="up-save">Save token</button><button type="button" class="plain" data-sact="up-cancel">Cancel</button></div>`;
+  const fp = newFingerprint || (setMode.up === "show" ? u.fingerprint : null);
+  if (fp) up += `<div class="fpbox"><span class="small">${newFingerprint ? "Saved. " : ""}Put this fingerprint on your site's Worker as <span class="mono">UPLOAD_TOKEN_SHA256</span> (docs/UPLOAD.md). It's only a fingerprint: the token stays in the Keychain.</span>
+      <span class="mono">${esc(fp)}</span><div class="sbtns"><button type="button" class="plain" data-sact="up-copy" data-fp="${esc(fp)}">${ICON.copy}Copy fingerprint</button></div></div>`;
+  up += `</div>`;
+  let hf = `<div class="srow"><div><strong>Hugging Face token <span class="muted" style="font-weight:500">(optional)</span></strong>
+      <span class="note">Only for models that need a Hugging Face account to download. exo gets it when the pipeline starts exo.</span>
+      <span class="small">${h.set ? `<span class="chip c-green">Set</span>${h.set_at ? " · " + esc(h.set_at.slice(0, 10)) : ""}` : `<span class="chip c-grey">Not set</span>`}</span></div>
+    <div class="sbtns">${setMode.hf === "own" ? "" : `<button type="button" class="plain" data-sact="hf-own">${h.set ? "Replace" : "Add token"}</button>${h.set ? `<button type="button" class="del" data-sact="hf-remove">Remove</button>` : ""}`}</div>`;
+  if (setMode.hf === "own") hf += `<div class="stok"><label class="sr" for="tok-hf">Hugging Face token</label><input id="tok-hf" type="password" autocomplete="off" spellcheck="false" placeholder="hf_…">
+      <button type="button" class="plain" data-sact="hf-save">Save token</button><button type="button" class="plain" data-sact="hf-cancel">Cancel</button></div>`;
+  hf += `</div>`;
+  return up + hf;
+}
+
+function settingsForm() {
+  const st = SET.settings;
+  return `<form id="set-form" novalidate>
+    <div class="shead"><div><h2 id="set-h">Settings</h2><p class="small">Saved on this Mac only. Tokens go into the macOS Keychain and are never shown again.</p></div>
+      <button type="button" class="qb" data-sact="close" aria-label="Close settings"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <fieldset><legend>Sign-ins</legend><div id="set-signins">${signins()}</div></fieldset>
+    <fieldset><legend>Upload</legend>
+      <label class="scheck" for="sf-upload_on"><input id="sf-upload_on" type="checkbox" ${st.upload_on ? "checked" : ""}>Send finished runs to my site</label>
+      <span class="note">Off: runs stay on this Mac in data/. To publish your own results, set up the site end first (docs/UPLOAD.md), on your own Cloudflare account.</span>
+      ${sfield("upload_endpoint", "Upload address", "Your Worker's upload API, for example https://example.com/api/model-wars/runs", "url")}
+      ${sfield("upload_catalog", "Site catalog", "Your site's live catalog, read back to check a listed card shows", "url")}
+      ${sfield("site_page", "Results page", "Linked from the top of the dashboard", "url")}
+      ${sfield("machine", "Machine name", "How this machine is named on cards and in records")}
+    </fieldset>
+    <fieldset><legend>Prompts</legend>
+      ${sfield("prompts_from", "Prompts from", "The catalog the round prompts are copied from. Keep snoaper.uk's to compare your results with ours.", "url")}
+    </fieldset>
+    <fieldset><legend>Apps</legend><div class="sgrid">
+      ${sfield("codex", "Codex CLI", "The codex program")}
+      ${sfield("exo_app", "exo", "The EXO app")}
+      ${sfield("ollama_app", "Ollama", "The Ollama app")}</div>
+    </fieldset>
+    <fieldset><legend>Schedule and storage</legend><div class="sgrid">
+      ${sfield("daily_at", "Daily start time", "When the pipeline starts by itself", "time")}
+      ${sfield("model_folder_limit_gb", "Model folder limit (GB)", "How much space downloaded models may take", "number", 'min="10" step="1" inputmode="numeric"')}</div>
+    </fieldset>
+    <p class="serr" id="set-err" role="alert"></p>
+    <div class="sfoot"><button type="button" class="plain" data-sact="close">Cancel</button><button type="submit" class="ctl go">Save settings</button></div>
+  </form>`;
+}
+
+function redrawSignins() { const el = $("set-signins"); if (el) el.innerHTML = signins(); }
+
+async function saveSettings() {
+  const st = SET.settings, ch = {};
+  for (const k of FIELDS) {
+    const el = $("sf-" + k);
+    if (!el) continue;
+    let v = el.value.trim();
+    if (k === "model_folder_limit_gb") { if (v === "") continue; v = Number(v); }
+    if (String(v) !== String(st[k] == null ? "" : st[k])) ch[k] = v;
+  }
+  const on = $("sf-upload_on").checked;
+  if (on !== !!st.upload_on) ch.upload_on = on;
+  if (!Object.keys(ch).length) { $("settings").close(); return; }
+  try {
+    SET = await post("/api/settings", ch);
+    $("settings").close();
+    toast("Settings saved. They apply from the next run");
+    poll();
+  } catch (e) { $("set-err").textContent = e.message; }
+}
+
+$("settings").addEventListener("submit", (ev) => { ev.preventDefault(); saveSettings(); });
+$("settings").addEventListener("keydown", (ev) => {   // Enter in a token box saves that token, not the whole form
+  if (ev.key !== "Enter" || !ev.target.matches("#tok-up, #tok-hf")) return;
+  ev.preventDefault();
+  const btn = document.querySelector(ev.target.id === "tok-up" ? '[data-sact="up-save"]' : '[data-sact="hf-save"]');
+  if (btn) btn.click();
+});
+$("settings").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("[data-sact]");
+  if (!b || b.disabled) return;
+  const a = b.dataset.sact, err = $("set-err");
+  if (err) err.textContent = "";
+  if (a === "close") { $("settings").close(); return; }
+  if (a === "up-own" || a === "hf-own") { setMode[a.slice(0, 2)] = "own"; newFingerprint = null; redrawSignins(); const i = $(a === "up-own" ? "tok-up" : "tok-hf"); if (i) i.focus(); return; }
+  if (a === "up-cancel" || a === "hf-cancel") { setMode[a.slice(0, 2)] = null; redrawSignins(); return; }
+  if (a === "up-replace") { setMode.up = "replace"; redrawSignins(); return; }
+  if (a === "up-show") { setMode.up = setMode.up === "show" ? null : "show"; newFingerprint = null; redrawSignins(); return; }
+  if (a === "up-copy") { await copyText(b.dataset.fp); toast("Fingerprint copied"); return; }
+  b.setAttribute("aria-busy", "true");
+  try {
+    if (a === "up-make" || a === "up-make-yes") {
+      const r = await post("/api/settings/upload-token", {make: true, replace: a === "up-make-yes"});
+      SET = r; newFingerprint = r.fingerprint; setMode.up = null;
+    }
+    if (a === "up-save") {
+      const i = $("tok-up"); const r = await post("/api/settings/upload-token", {token: i.value}); i.value = "";
+      SET = r; newFingerprint = r.fingerprint; setMode.up = null;
+    }
+    if (a === "hf-save") { const i = $("tok-hf"); SET = await post("/api/settings/hf-token", {token: i.value}); i.value = ""; setMode.hf = null; toast("Hugging Face token saved in the Keychain"); }
+    if (a === "hf-remove") { SET = await post("/api/settings/hf-token", {remove: true}); toast("Hugging Face token removed"); }
+    redrawSignins();
+    poll();
+  } catch (e) { if (err) err.textContent = e.message; }
+  finally { b.removeAttribute("aria-busy"); }
+});
+$("settings").addEventListener("close", () => { const i = document.querySelectorAll("#settings input[type=password]"); i.forEach((x) => { x.value = ""; }); setMode = {up: null, hf: null}; newFingerprint = null; const g = document.querySelector('[data-act="settings"]'); if (g) g.focus(); });
+
+let pollTimer = null, polling = false;
+async function poll() {
+  if (polling) return;
+  polling = true;
+  clearTimeout(pollTimer);
+  try {
+    const r = await fetch("/api/state", {cache: "no-store"});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    S = await r.json();
+    skew = S.now - Date.now() / 1000;
+    online = true;
+  } catch (e) {
+    online = false;
+  }
+  polling = false;
+  render();
+  pollTimer = setTimeout(poll, 1500);
+}
+
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest("[data-act]");
+  if (!b || b.disabled) return;
+  const act = b.dataset.act;
+  if (act === "theme") return setTheme(b.dataset.v);
+  if (act === "settings") return openSettings();
+  if (act === "focus") return setFocus(!focused());
+  if (act === "del-ask") { confirmDel = b.dataset.k; render(); const y = document.querySelector('[data-act="del-no"]'); if (y) y.focus(); return; }
+  if (act === "del-no") { confirmDel = null; render(); return; }
+  if (act === "estop-ask") { confirmStop = true; render(); const n = document.querySelector('[data-act="estop-no"]'); if (n) n.focus(); return; }
+  if (act === "estop-no") { confirmStop = false; render(); return; }
+  if (act === "figs") { const r = b.dataset.run; openFigs.has(r) ? openFigs.delete(r) : openFigs.add(r); render(); return; }
+  if (act === "hprompt") { const t = HPROMPT.get(b.dataset.run); if (t) { await copyText(t); toast("Prompt copied. Paste it into Claude Code"); } return; }
+  b.setAttribute("aria-busy", "true");
+  try {
+    if (act === "move") await post(`/api/jobs/${b.dataset.id}/move`, {where: b.dataset.v});
+    if (act === "retry") { await post(`/api/jobs/${b.dataset.id}/retry`, {}); toast(`Job #${b.dataset.id} is back in the queue, at the top`); }
+    if (act === "run") { await post("/api/worker/start", {}); toast("Started: the pipeline is working through the queue"); }
+    if (act === "stop-after") { const on = b.dataset.v === "on"; await post("/api/worker/stop-after", {on}); toast(on ? "It will stop once this run has finished and been sent" : "It will carry on after this run"); }
+    if (act === "estop-yes") { toast("Stopping now…"); const r = await post("/api/worker/emergency-stop", {}); confirmStop = false; toast((r.jobs_back || []).length ? `Stopped. Job #${r.jobs_back[0]} is back in the queue` : "Stopped"); }
+    if (act === "del-yes") { await post("/api/models/delete", {engine: b.dataset.engine, id: b.dataset.id}); confirmDel = null; toast("Deleted " + b.dataset.id); }
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    b.removeAttribute("aria-busy");
+  }
+  poll();
+});
+
+document.addEventListener("change", async (ev) => {
+  const s = ev.target.closest("select[data-ctx]");
+  if (!s) return;
+  try { await post(`/api/jobs/${s.dataset.ctx}/context`, {tokens: Number(s.value)}); toast(`Job #${s.dataset.ctx} will run with ${s.options[s.selectedIndex].text}`); s.blur(); }
+  catch (e) { toast(e.message); }
+});
+
+try { const t = localStorage.getItem("mw-theme"); if (t === "dark" || t === "light") { $("app").classList.remove("light", "dark"); $("app").classList.add(t); document.documentElement.style.colorScheme = t; } } catch (e) {}
+try { if (localStorage.getItem("mw-focus") === "1") setFocus(true); } catch (e) {}
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  if ($("settings").open) return;   // the Settings dialog closes itself on Esc
+  if (confirmStop) { confirmStop = false; render(); return; }   // Esc cancels an emergency stop that's being asked
+  if (focused()) setFocus(false);
+});
+setInterval(render, 1000);
+poll();
+</script>
+</body>
+</html>

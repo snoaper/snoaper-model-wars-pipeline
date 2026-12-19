@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""Model Wars Pipeline command line. Run ./mw --help."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from mwp.cli import main  # noqa: E402
+
+sys.exit(main())

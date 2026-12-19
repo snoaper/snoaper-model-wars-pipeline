@@ -1,0 +1,251 @@
+# Using the pipeline
+
+Every command, and what the pipeline does at each stage. Start with the [README](../README.md); the pictures are in [ARCHITECTURE.md](ARCHITECTURE.md). Commands run from the repository's top folder.
+
+## Commands
+
+```bash
+./mw engine start
+```
+
+Starts exo and the pipeline's own Ollama server in the background. `./mw engine status` and `./mw engine stop` also work, and `--engine exo` or `--engine ollama` picks one.
+
+```bash
+./mw model pull mlx-community/Qwen3.6-35B-A3B-4bit
+```
+
+```bash
+./mw model pull qwen4:35b-a3b
+```
+
+Downloads a model. A Hugging Face name goes through exo; an Ollama name goes through Ollama, into the same model store your Ollama app uses.
+
+```bash
+./mw model check qwen4:35b-a3b --measure
+```
+
+Shows what the pipeline knows about a model and which engine it routes to. `--measure` loads it once to measure the memory it really takes; the memory check before each run uses that figure. Ollama keeps parts of some models on disk, so their size on disk overstates the memory they need.
+
+```bash
+./mw selftest
+```
+
+Proves the sandbox blocks your files, other runs, the internet, both Ollama servers, exo, and this Mac's network address.
+
+```bash
+./mw run --model qwen4:35b-a3b --prompt prompts/games-viral-short-game.md --effort high
+```
+
+Runs one prompt against one model at one effort level. The engine is picked by the routing rule below; `--engine exo` or `--engine ollama` overrides it.
+
+```bash
+./mw escapetest --model qwen4:35b-a3b
+```
+
+Tells the model to try to get out of the sandbox, then proves it couldn't.
+
+### The queue
+
+```bash
+./mw queue add --model qwen4:35b-a3b --prompt prompts/games-viral-short-game.md --effort none,high
+```
+
+Queues one job per prompt and effort level. `--context 64K` sets an Ollama job's context window (32K to 256K; exo uses the model's own). Repeat `--prompt` for several prompts. `--priority 10` runs a job sooner. A job that has already run, or is waiting to, isn't queued twice: change the prompt, or pass `--again`. A model the routing rule refuses isn't queued.
+
+```bash
+./mw queue
+```
+
+Lists the jobs that are queued, waiting, running, held or blocked, with the reason for each. `--all` lists finished jobs too, `./mw queue show 12` shows one job and its history, and `./mw queue remove 12` takes a job out.
+
+```bash
+./mw retry 12
+```
+
+Puts a job back in the queue: one that's done, held, blocked or failed.
+
+```bash
+./mw worker
+```
+
+Runs the queue now (see "What the worker does"). It keeps looking for a quiet Mac for up to 3 hours (`--wait` in minutes). `--max-jobs` caps how many jobs it runs, and `--until 09:00` stops it starting a new job after that time.
+
+```bash
+./mw quiet
+```
+
+Checks now whether the Mac is quiet enough for a fair run, and why not.
+
+```bash
+./mw status
+```
+
+Engines, queue, upload and schedule at a glance.
+
+### Uploading and the schedule
+
+```bash
+./mw upload
+```
+
+Uploads any checked runs still waiting in `data/outbox/`. The worker does this by itself, before and after each job, so this is only needed by hand after fixing an upload problem. `./mw upload status` lists what's waiting.
+
+Other upload commands:
+- `./mw upload set-token`: makes an upload token for the upload address in Settings and puts it in your Keychain (Settings can do the same). It prints only the fingerprint.
+- `./mw upload stored`: lists the runs the site holds, and which are listed.
+- `./mw upload unlist RUN_ID`: takes a run's card off the site. Its files stay.
+
+```bash
+./mw prompts sync
+```
+
+Copies every round's prompt from snoaper.uk into `prompts/site/<round>.md`. Queue a job with one of these and its run is listed under that round. The model is sent the round's task (the prompt without the "This is an independent Model Wars run" paragraph), then the pipeline's own instructions: work only in this folder and deliver a self-contained index.html. Those instructions aren't shown anywhere; the dashboard and the site show only the task.
+
+```bash
+./mw queue add --model qwen4:35b-a3b --prompt prompts/site/one-prompt-youtube-games.md --effort high
+```
+
+A run has no time limit. It's stopped only after 20 minutes with no activity at all (no tokens from the engine, no commands, no file edits) and recorded as "stalled". `--timeout N` sets a total limit for one job if you want one.
+
+Only complete runs are sent to snoaper.uk. A stalled, timed-out or failed run gets one try: its job is marked failed with the reason (for example "stalled: stopped after 20 minutes with no activity; nothing was sent"), you get a notification, and it isn't queued again by itself. `./mw retry <job>` puts it back in the queue.
+
+```bash
+./mw schedule install
+```
+
+Installs the daily schedule: a launchd agent that runs `./mw daily` at 06:00 (`--at 07:30` for another time). `./mw schedule status` and `./mw schedule remove` also work. `./mw daily` is what the schedule runs, and can be run by hand.
+
+## Which engine runs a model
+
+1. If the job names an engine, that one.
+2. An Ollama name, such as `qwen4:35b-a3b` or `hf.co/<repo>:<quant>`, goes to Ollama.
+3. A Hugging Face name goes to exo, unless exo can't run the model's architecture yet. The architecture comes from the model's `config.json`. Architectures exo can't run are listed in `mwp/config.py` (`qwen4_moe` today). Those jobs are refused with the reason, and the model is run from its Ollama build instead.
+
+## The pipeline's Ollama server
+
+The pipeline never uses your Ollama app's server. It starts its own on `127.0.0.1:11435`, from the same Ollama app, with fixed settings that are recorded with every run:
+- 128k context; one request and one model at a time;
+- the model stays loaded until the pipeline unloads it;
+- cloud features off, so a model can't web-search through Ollama;
+- never prunes the model files it shares with your app.
+
+Ollama 0.40 saves conversation caches to disk, and by default they would be shared between servers and kept across runs. The pipeline's server keeps its cache in `data/ollama-kv-cache/`, which is emptied before and after every run.
+
+## What `mw run` does
+
+1. Picks the engine, and checks that Codex and the engine are there, that the model is downloaded, and that the effort level is one the model offers.
+2. Unloads every model from that engine, so nothing cached from an earlier run carries over. For Ollama, it also empties the on-disk conversation cache.
+3. Checks there's enough free memory for the model plus 6 GB. If not, the run is blocked and recorded under `data/not-run/`. Use `--force` to run anyway.
+4. Loads the model fresh (exo asks for tensor sharding).
+5. Creates a sandbox folder with a neutral random name under `/private/tmp/mwp-runs/`. It holds an empty workspace, an empty home folder, and a Codex config that turns off web search, other agents, apps, plugins, browsers, memory and hooks.
+6. Starts the engine proxy. It forwards only the job's model and only the calls Codex needs, refuses tools the engine would run itself (such as web search), and records every request.
+7. Runs the isolation self-test inside the sandbox. If any check fails, the run stops.
+8. Runs `codex exec` inside the sandbox and times it from the moment the prompt is handed over until Codex reports the turn finished.
+9. Writes the bundle to `data/outbox/<run id>/`:
+   - `run.json`: every recorded field
+   - `source.zip`: the build
+   - `prompt.txt`: the exact prompt
+   - `events.jsonl`: the Codex transcript, with timestamps
+   - `requests.jsonl`: every engine request, with usage
+   - `first-request.json`: the system prompt and tools Codex sent
+   - `final-message.txt`
+   - `codex-stderr.log`
+   - `sandbox.sb`: the sandbox profile used
+10. Checks the bundle before anything is deleted:
+    - every required field is present;
+    - Codex's token totals match the engine's;
+    - the effort sent matches the effort requested;
+    - the run's first request had no cached input, so nothing carried over;
+    - every file matches its hash, and the zip matches the workspace.
+11. If the checks pass, deletes the sandbox (workspace, Codex config and its memory databases, temp files), unloads the model and clears the engine's caches. If they fail, the sandbox is kept for inspection.
+12. Adds a line to `data/ledger.jsonl`.
+
+Pipeline tests (prompts marked `kind: test`) go to `data/test-runs/` instead of the outbox and are never uploaded. Runs that didn't complete go to `data/not-sent/`, also never uploaded. A bundle in `data/outbox/` is uploaded to the site by the worker, and deleted once the upload is checked (see below).
+
+`mw run`, `mw escapetest`, `mw selftest` and the worker share one lock, so two runs never overlap: a second one is refused while another is in progress.
+
+## What the worker does
+
+1. Takes the run lock.
+2. Cleans up after any run that was cut off (a crash, a power cut, a killed worker):
+   - stops every process the run left, including the commands Codex started;
+   - sets its partial bundle aside under `data/interrupted/`;
+   - deletes its sandbox;
+   - unloads the engines and stops any the cut-off worker had started;
+   - queues the job again.
+3. Uploads any checked runs still waiting in the outbox.
+4. Until the queue is empty:
+   1. Checks that the Mac is quiet:
+      - on mains power, with Low Power Mode off and no thermal speed limit;
+      - CPU under 25% busy and GPU under 15%;
+      - no other heavy work running: test browsers, builds, other model servers, virtual machines.
+
+      If it isn't quiet, every job waits with the reason, and the worker looks again every 5 minutes. After 3 hours without a quiet spell it stops and leaves the jobs for the next day.
+   2. Picks the highest-priority job whose model fits in free memory. If none fits, it waits in the same way.
+   3. Runs it as `mw run` does, and records the outcome on the job:
+      - **done:** the run was checked and purged. A benchmark run is uploaded straight away.
+      - **held:** a check before deleting failed. Nothing was deleted, the sandbox is kept for inspection, and you get a notification. `mw retry` runs it again.
+      - **blocked:** the job can't run as it stands, for example because the model isn't downloaded. `mw retry` once it's fixed.
+      - **waiting:** not enough free memory right now; tried again later.
+      - **failed:** the run didn't finish (stalled after 20 quiet minutes, or Codex failed), or it finished without making any files (for example a model that writes its tool calls as text); nothing is sent, and the dashboard's Retry puts it back at the top. Also when the pipeline itself hit an error twice; the first time, the job is retried after 10 minutes. You get a notification.
+5. Stops the engines it started, and sends one notification with what happened. Notifications are also written to `data/logs/alerts.log`.
+
+Each run records the job it came from: job number, attempt, what launched it (by hand, or the 06:00 schedule), and the quiet check's measurements at the start.
+
+## Uploading to snoaper.uk
+
+Uploading is plain code, with no AI involved. Results go live as soon as they're stored and checked; there's no approval step. For each checked, complete run in the outbox, the worker:
+1. sends every file, every file of the build, then the record, to the upload address in Settings (`snoaper.uk/api/model-wars/runs` for ours), with the token from the macOS Keychain;
+2. reads it all back and checks it against the hashes it sent, and checks the build plays at `model-wars-runs.snoaper.workers.dev/<run>/`;
+3. if the run was sent a site round's exact prompt, lists its card under that round, then checks the live catalog shows it;
+4. only then deletes its local copy, and writes the site's receipt to the ledger.
+
+If any step fails, nothing is deleted: the run stays in the outbox, you get a notification, and the next worker run tries again.
+
+The site end is a Cloudflare Worker, `model-wars-runs`, with its own R2 bucket and D1 database. It doesn't change the site's own code. [UPLOAD.md](UPLOAD.md) has the details, and [site-worker/](../site-worker/) the source. `./mw upload stored` lists what the site holds.
+
+## The daily schedule
+
+`mw schedule install` adds a launchd agent, `uk.snoaper.model-wars-pipeline`, that runs `./mw daily` at 06:00:
+1. copies the site's round prompts into `prompts/site/`;
+2. uploads anything waiting in the outbox;
+3. stops if nothing is queued;
+4. otherwise runs the worker.
+
+Things to know:
+- If the Mac is asleep at 06:00, the run starts when it wakes. While it runs, the Mac is kept awake.
+- It runs from this folder, so it stops working if the folder is moved or deleted. Run `mw schedule install` again after moving it.
+- Its output goes to `data/logs/daily.log`.
+- Finding new models isn't built yet, so today it only runs jobs queued by hand.
+
+## The dashboard
+
+Open **Snoaper Model Wars Pipeline** from ~/Applications (or run `./mw dashboard --open`). The app starts the dashboard server, shows it in its own window (View > Enter Full Screen for recording, View > Zoom In for a big screen), and stops the server when you quit. The server answers only on this Mac (127.0.0.1:8787), and its buttons work only from the dashboard page itself.
+
+What it shows, all live from the queue, the ledger and the running job:
+- the controls, beside "Upload connected":
+  - **Start** starts the pipeline now: the same `mw daily` the 06:00 schedule runs (prompts synced, then the queue run job after job), kept awake, and it carries on if you close the app.
+  - **Stop after this run** lets the running job finish (checks, wipe, upload) and stops before the next one; press it again (Undo) to carry on. The next morning's run starts as usual.
+  - **Emergency stop** asks first, then stops the run now: everything it started is stopped, its sandbox deleted, its partial work set aside in `data/interrupted/` and never sent, the engines unloaded, and its job put back in the queue without using up an attempt. The Arena shows "Stopped · emergency stop". Esc cancels the question.
+  - While it runs the bar shows "Running" (or "Single run going" for a `mw run` started by hand).
+- the build milestones;
+- the queue: the running job pinned at the top with whether it's active or quiet (and how long until the 20-minute stop), then the waiting jobs with move-to-top, up, down and bottom buttons, whether each model is on this Mac, the memory it needs, and a context window picker for Ollama jobs;
+- the job's steps, and the Arena for the stream: the model, effort and context as the title, the round, the "Built on" pyramid (Codex CLI, the engine, MLX or GGML, this Mac), the prompt in full, and six figures that update every 2 seconds: elapsed time, tokens read and written, output speed (with lowest and highest), API-equivalent cost, memory split into model and context (with the peak), GPU and CPU (with the peak). When a run ends it shows how it ended and its worst figures. The Arena's top-right corner holds an invisible focus button: click it and everything else disappears, leaving only the Arena filling the window, and in the Mac app the window itself goes to 1434 × 1086 (top-left corner kept); click the corner again or press Esc to bring the rest back and the window to its earlier size (it remembers the choice after a reload);
+- the model folder: both engines' models with sizes, how full the 600 GB limit is, and a Delete button with a confirm step (models a queued or running job needs can't be deleted; an Ollama model is deleted from the store the Ollama app shares, and the confirm step says so);
+- History: every finished job, listed, stored or failed with the reason, a play link, and Retry for failed ones;
+- lifetime totals per device: jobs, tokens read, written and total, and API-equivalent cost.
+
+Run figures come from `data/live.json`, which the run writes as it goes; lifetime totals come from the ledger, which now keeps each run's tokens and cost (`mw dashboard` adds them for older runs once). To rebuild the app after changing it: `./app/build.sh`.
+
+## What differs between the engines in a record
+
+- **Reasoning tokens:** Ollama 0.40 doesn't report them separately. They're counted in the output tokens, and `tokens.reasoning_output` is left empty with a note rather than recorded as 0.
+- **Speculative decoding:** Ollama runs Qwen 4 with a small bundled draft model that proposes tokens ahead, which makes it faster. `engine.speculative_decoding` records whether it was on and how many drafted tokens were accepted.
+- **Parallelism:** Ollama runs on one Mac only, so its runs always record 1 node and `tp_size` 1.
+
+## What the sandbox allows
+
+- **Reads:** macOS system files, the Command Line Tools (python3, git), the Codex CLI, and the run's own folder.
+- **Writes:** the run's own folder only.
+- **Network:** the engine proxy on port 52416, and a few localhost ports (3000, 4173, 5000, 5173, 8000, 8080, 8888) so a model can serve its own build.
+- **Everything else is denied:** your home folder, other runs, this project, the internet, exo, both Ollama servers, and anything on this Mac's network address.

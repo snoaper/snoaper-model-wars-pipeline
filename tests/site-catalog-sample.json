@@ -1,0 +1,351 @@
+{
+  "rounds": [
+    {
+      "id": "catch-falling-stars-3d",
+      "section": "games",
+      "title": "Catch Falling Stars (3D)",
+      "prompt": "Make a short, one-button 3D browser game about catching falling stars.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "moving-platform-landing-3d",
+      "section": "games",
+      "title": "Moving Platform Landing (3D, Three.js)",
+      "prompt": "Make a 3D browser game in Three.js where you land a tiny spaceship on a moving platform. Use the supplied local Three.js library and deliver a playable build.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "quarter-turn-puzzle-3d",
+      "section": "games",
+      "title": "Quarter-Turn Puzzle (3D, Three.js)",
+      "prompt": "Make a 3D browser puzzle game in Three.js where the board turns 90 degrees after every move. Use the supplied local Three.js library and deliver a playable build.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "pizza-before-it-gets-cold-3d",
+      "section": "games",
+      "title": "Pizza Before It Gets Cold (3D, Unreal Engine)",
+      "prompt": "Make a short 3D Unreal Engine game about delivering pizzas to the right doors before they get cold. Deliver an Unreal Engine project that opens with a playable level and brief instructions for playing it.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "catch-falling-stars",
+      "section": "games",
+      "title": "Catch Falling Stars (2D)",
+      "prompt": "Make a short, one-button 2D browser game about catching falling stars.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "moving-platform-landing",
+      "section": "games",
+      "title": "Moving Platform Landing (2D)",
+      "prompt": "Make a 2D browser game where you land a tiny spaceship on a moving platform.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "quarter-turn-puzzle",
+      "section": "games",
+      "title": "Quarter-Turn Puzzle (2D)",
+      "prompt": "Make a 2D browser puzzle game where the board turns 90 degrees after every move.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "pizza-before-it-gets-cold",
+      "section": "games",
+      "title": "Pizza Before It Gets Cold (2D)",
+      "prompt": "Make a short 2D browser game about delivering pizzas to the right doors before they get cold.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "midnight-train-to-the-moon",
+      "section": "images",
+      "title": "Midnight Train to the Moon",
+      "prompt": "Create a self-contained SVG poster advertising a midnight train to the Moon.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "rainy-street-shop",
+      "section": "images",
+      "title": "One Bright Shop on a Rainy Street",
+      "prompt": "Draw a rainy street with one brightly lit shop as a self-contained SVG.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "robot-bakery-mascot",
+      "section": "images",
+      "title": "Robot Bakery Mascot",
+      "prompt": "Design a mascot for a bakery run by robots. Deliver it as a self-contained SVG.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "tree-stump-house",
+      "section": "images",
+      "title": "House Inside a Tree Stump",
+      "prompt": "Create a self-contained SVG showing the interior of a tiny house inside a tree stump.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "kitchen-detective-loop",
+      "section": "audio",
+      "title": "Kitchen Detective Loop",
+      "prompt": "Make a 12-second looping tune for a detective sneaking through a kitchen.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "sleepy-to-triumphant",
+      "section": "audio",
+      "title": "Sleepy to Triumphant",
+      "prompt": "Compose a 15-second tune that starts sleepy and ends triumphant.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "robot-first-step",
+      "section": "audio",
+      "title": "A Robot’s First Step",
+      "prompt": "Create a short sound effect for an old robot waking up and taking its first step.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "rainstorm-inside-a-tent",
+      "section": "audio",
+      "title": "Rainstorm Inside a Tent",
+      "prompt": "Create a 10-second soundscape of a rainstorm heard from inside a tent.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "cloud-vending-machine",
+      "section": "video",
+      "title": "Cloud Vending Machine",
+      "prompt": "Make an 8-second looping animation of a vending machine that dispenses a cloud.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "city-street-day-to-night",
+      "section": "video",
+      "title": "City Street from Day to Night",
+      "prompt": "Show a city street changing from day to night in a single 10-second shot.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "paper-boat-big-wave",
+      "section": "video",
+      "title": "Paper Boat, Big Wave",
+      "prompt": "Make a short animation of a paper boat surviving a big wave in a puddle.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "robot-pancake-flip",
+      "section": "video",
+      "title": "Robot Pancake Flip",
+      "prompt": "Tell a 10-second story about a tiny robot trying to flip a pancake.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "ball-launcher-physics",
+      "section": "engineering",
+      "title": "Ball Launcher Physics",
+      "prompt": "Use the supplied static starter scene with a ball, launcher, flat floor, and angle slider. Add the physics and show where the ball lands. Launch from ground level at 10 m/s with gravity of 9.81 m/s² and no air resistance. The measured landing distances at 30°, 45°, and 60° must be within 0.1 m of 8.83 m, 10.19 m, and 8.83 m, respectively.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "single-sheet-paper-bridge",
+      "section": "engineering",
+      "title": "Single-Sheet Paper Bridge",
+      "prompt": "Design a bridge spanning a 20 cm gap using one sheet of 80 gsm A4 paper. Use folds only. Show the fold dimensions and steps, and estimate the maximum load. It must hold 100 g at the centre for 10 seconds. The score is the largest load held for 10 seconds in a physical test using the same two supports and a small tray, with the total load increased in 10 g steps.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "meshing-gears-3d",
+      "section": "engineering",
+      "title": "Meshing Gears in 3D",
+      "prompt": "Use the supplied static 3D starter scene with two gears and controls for tooth counts and input speed. Add code to make the external gears mesh and turn correctly in the browser. The gear shapes and motion should update when the controls change. A 12-tooth driver at 90 rpm must turn a 36-tooth gear at 30 rpm in the opposite direction.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "gravity-fed-planter-3d",
+      "section": "engineering",
+      "title": "Gravity-Fed Planter in 3D",
+      "prompt": "Build a code-based, interactive 3D browser simulation of one 250 mL bottle watering two pots by gravity. Show the bottle, tubing, and water reaching both pots. Let the player adjust the outlet flow and show how much water each pot receives. Each pot should collect 90–110 mL in 10 simulated minutes, and the total water delivered must stay within the bottle’s starting volume.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": []
+    },
+    {
+      "id": "one-prompt-youtube-games",
+      "section": "games",
+      "title": "One-Prompt YouTube Game Challenge",
+      "prompt": "Make a short game that can go viral for YouTube games. You have one prompt to make the entire game.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": [
+        {
+          "id": "gpt-6-2-sol",
+          "model": "GPT-6.2 Sol",
+          "effort": "Extra High",
+          "title": "Bad Replay",
+          "kind": "Game",
+          "url": "/model-wars/play/one-prompt-youtube-games/gpt-6-2-sol/",
+          "thumbnail": "/model-wars/thumbnails/one-prompt-youtube-games-gpt-6-2-sol.jpg",
+          "seconds": 416,
+          "tokens": 136484,
+          "costMicros": 240859,
+          "estimatedCost": true,
+          "notes": "Single prompt in a clean, isolated session. Sol used the sandboxed execution tool to simulate its game. Host file access was restricted and external network access was disabled.\n\nMeasured from prompt submission to receipt of the complete game. Provider usage was 13,524 uncached input tokens, 102,605 cached input tokens and 20,355 output tokens, including 7,741 reasoning tokens. API-equivalent estimate uses OpenAI Standard short-context rates.\n\nIndependent playtest: reached the exit with all seven clips in 17.58 seconds of gameplay. Verified pause, replay, copying the result, and phone touch controls. At 960×540 the full playfield requires vertical scrolling.",
+          "buildMachine": "PC-01",
+          "harness": "Codex"
+        },
+        {
+          "id": "claude-opus-5-5",
+          "model": "Claude Opus 5.5",
+          "effort": "Extra High",
+          "title": "Just Get To The Door",
+          "kind": "Game",
+          "url": "/model-wars/play/one-prompt-youtube-games/claude-opus-5-5/",
+          "thumbnail": "/model-wars/thumbnails/one-prompt-youtube-games-claude-opus-5-5.jpg",
+          "seconds": 1359,
+          "tokens": 284354,
+          "costMicros": 4120630,
+          "estimatedCost": true,
+          "notes": "Single prompt in a clean, isolated session with tools and connectors disabled. The runner continued the original response automatically. The two HTML parts were joined at the continuation point.\n\nMeasured from prompt submission to receipt of the complete game. Provider usage was 6 uncached input tokens, 128,995 cache-write tokens, 930 cache-read tokens and 154,423 output tokens, including 127,561 thinking tokens. API-equivalent cost uses the provider’s list-price estimate.\n\nIndependent playtest: cleared the first two levels and verified the moving door on level three, death and respawn, pause, saved progress, and phone touch controls.",
+          "buildMachine": "PC-01",
+          "harness": "Claude"
+        },
+        {
+          "id": "qwen4-35b-a3b-high",
+          "model": "Qwen4 35B-A3B",
+          "effort": "High",
+          "title": "Orbit",
+          "kind": "Game",
+          "url": "/model-wars/play/one-prompt-youtube-games/qwen4-35b-a3b-high/",
+          "thumbnail": "/model-wars/thumbnails/qwen4-orbit.webp",
+          "seconds": 248,
+          "tokens": 7215,
+          "costMicros": 1020,
+          "notes": "The one-shot prompt specified a self-contained HTML game with keyboard controls. Press Space to hit the glowing arc.\n\nThe original build failed on its first frame. The organiser initialised four variables to make this version playable.\n\nElapsed time was 248.4 seconds including retries. The runner recorded 45.2 seconds of model compute. The reported 7,215 tokens cover 482 input and 6,733 output tokens. The runner logged usage only for the first response.\n\nThe API-equivalent estimate uses those recorded tokens at Hugging Face’s Venice rates of $0.02 per million input tokens and $0.15 per million output tokens. The game ran locally on Ollama.",
+          "estimatedCost": true,
+          "buildMachine": "MAC-01",
+          "harness": "Codex → Ollama"
+        },
+        {
+          "id": "qwen4-35b-a3b-light",
+          "model": "Qwen4 35B-A3B",
+          "effort": "Light",
+          "title": "Near Miss",
+          "kind": "Game",
+          "url": "/model-wars/play/one-prompt-youtube-games/qwen4-35b-a3b-light/",
+          "thumbnail": "/model-wars/thumbnails/qwen4-near-miss.webp",
+          "seconds": 364,
+          "tokens": 588171,
+          "costMicros": 17157,
+          "estimatedCost": true,
+          "notes": "The one-shot prompt also specified a near-miss or second-chance mechanic, sound and visual effects. Click to start and steer with the mouse.\n\nWhile looking for a browser, the model listed installed applications outside the workspace, breaking the isolation rule.\n\nThe local Ollama run used 546,681 input tokens including 502,237 cache reads, plus 41,490 output tokens. The API-equivalent estimate uses Hugging Face’s Venice rates of $0.02 per million input tokens including cache reads and $0.15 per million output tokens.",
+          "buildMachine": "MAC-01",
+          "harness": "Codex → Ollama"
+        }
+      ]
+    },
+    {
+      "id": "santa-christmas-eve",
+      "section": "games",
+      "title": "Santa’s Christmas Eve Rescue",
+      "prompt": "Create a complete original browser game for Snoaper in which Santa Claus saves Christmas Eve. Give it a memorable title, a strong visual identity, and an immediate playable opening. Use Santa and traditional Christmas imagery with an original saboteur and original characters, art, and music.\n\nMake the player fly Santa’s sleigh over a snowy neighbourhood. Include an engaging aerial chase or showdown with the saboteur, the ability to land or approach a roof, a playable chimney descent, and present deliveries for children. On the ground, give Santa a fun way to dodge, counter, or use cartoon hand-to-hand moves against the saboteur or its helpers. Keep action family-friendly and non-graphic. Connect flight, chimney drops, and ground action in a coherent gameplay loop with clear goals, useful feedback, a finish or score, and quick replay. Make the first thirty seconds fun even for a player who skips the instructions.\n\nDesign for shareability through gameplay. Give the player at least one memorable, screenshot-worthy moment, a short replayable challenge or seeded run, and a shareable score or challenge link with a copy fallback. Make sharing optional. Keep controls responsive on keyboard and touch, provide pause or restart, and keep the game readable on a phone. Choose the art direction, mechanics, and difficulty yourself.\n\nDeliver one complete, self-contained index.html ready for static hosting. Inline the necessary code and assets. Use no external requests, libraries, tracked data, APIs, or paid services. If your environment supports files, save index.html in the isolated workspace. If it only supports text, return the entire HTML in one fenced code block with no omitted sections. Report briefly what you built and any tests you actually ran.\n\nThis is an independent Model Wars run. Work only inside the isolated workspace assigned to this run. Use the prompt, the explicitly staged inputs, and the tools permitted for this benchmark. Never search, browse, read, or inspect any host hard drive or other workspace for reference material, assets, code, or prior work. Never seek out an existing implementation, earlier attempt, or another model's output. Do not use prior chats, memory, or connectors as sources. Use the internet for reference material only if this prompt explicitly grants the same access to every competitor. Create the work independently and keep all files and tests inside this workspace. If a necessary input is missing, report the blocker instead of looking elsewhere.",
+      "voting": true,
+      "results": [
+        {
+          "id": "gpt-6-2-sol",
+          "model": "GPT-6.2 Sol",
+          "effort": "Medium",
+          "title": "Midnight Parcel Patrol",
+          "kind": "Game",
+          "seconds": 434,
+          "tokens": 320827,
+          "costMicros": 266712,
+          "estimatedCost": true,
+          "notes": "Built in a fresh Codex session with filesystem isolation and network access disabled. Timing covers the successful build, excluding earlier setup attempts. Reported usage was 301,479 input tokens including 278,803 cached, and 19,348 output tokens including 2,054 for reasoning. API-equivalent estimate uses GPT-6.2 Sol standard short-context pricing.\n\nIndependent playtest: completed all three deliveries on route 1217, hit the aerial saboteur six times, and checked touch input, pause, replay and the copied challenge link. No external requests or JavaScript errors observed.",
+          "url": "/model-wars/play/santa-christmas-eve/gpt-6-2-sol/",
+          "thumbnail": "/model-wars/thumbnails/santa-christmas-eve-gpt-6-2-sol.jpg",
+          "buildMachine": "PC-01",
+          "harness": "Codex"
+        },
+        {
+          "id": "claude-opus-5-5-metered",
+          "model": "Claude Opus 5.5",
+          "effort": "Medium",
+          "title": "Sleigh the Snuffwick — Santa Saves Christmas Eve",
+          "kind": "Game",
+          "url": "/model-wars/play/santa-christmas-eve/claude-opus-5-5-metered/",
+          "thumbnail": "/model-wars/thumbnails/santa-christmas-eve-claude-opus-5-5-metered.jpg",
+          "seconds": 1445,
+          "tokens": 302556,
+          "costMicros": 4468834,
+          "estimatedCost": true,
+          "notes": "Measured rerun in a fresh Claude Code session. The exact shared prompt was used with filesystem tools, web access, and connectors disabled. The stopwatch covers prompt submission through receipt of the complete result.\n\nProvider usage for the successful run: 6 uncached input tokens, 129,493 cache-write tokens, 1,428 cache-read tokens, and 171,629 output tokens, including 115,052 thinking tokens. The cost is Claude Code’s list-price API-equivalent estimate.\n\nIndependent playtest: Verified desktop flight, rooftop landing, chimney descent, ground combat, a successful gift delivery, pause and resume, copying the score challenge link, and replaying the same seed. Verified mobile touch controls and screen fit. No browser errors or external requests were observed.",
+          "buildMachine": "PC-01",
+          "harness": "Claude"
+        }
+      ]
+    },
+    {
+      "id": "snoaper-rocket-rivals",
+      "section": "games",
+      "title": "Snoaper Rocket Rivals",
+      "prompt": "Snoaper Rocket Rivals — build and playtest a wild, funny, polished original turn-based rocket arcade game for the Snoaper site. Two sides alternate firing cartoon rockets to knock each other off their perches. Capture the joy of classic Worms-style play with entirely original characters and art, no worms or copied designs. Destructible terrain, layered 2D/2.5D parallax, chaotic surprises and short, instantly replayable rounds. Mobile touch and desktop controls, solo vs CPU, local pass and play, instant replay and a shareable score. Deliver a lightweight self-contained index.html ready to host and for later Astra polish. Work only in RocketRivals. Test headlessly, report results. No deployment, paid services, extra credits, model substitution, settings changes, or moving windows, screens or desktops.",
+      "voting": true,
+      "results": [
+        {
+          "id": "claude",
+          "model": "Claude Fable",
+          "effort": "Extra High",
+          "thumbnail": "/model-wars/thumbnails/rocket-rivals-claude.jpg",
+          "title": "Snoaper Rocket Rivals",
+          "kind": "Game",
+          "url": "/model-wars/play/rocket-rivals/claude/",
+          "seconds": 3300,
+          "tokens": 7696381,
+          "costMicros": 18050000,
+          "estimatedCost": true,
+          "notes": "Build and playtest\n30 model calls · 51 tool calls\n258,860 output tokens (including thinking)\n393,034 new input tokens written to cache\n7,044,487 cached input tokens re-read\nAPI-equivalent cost estimated at $18.05\n\nWhole session, including idle gaps\nAbout 1 h 40 min · 57 model calls · 90 tool calls\n279,518 output tokens (including thinking)\n437,557 new input tokens written to cache\n11,042,418 cached input tokens re-read\nAPI-equivalent cost estimated at $20.40",
+          "buildMachine": "PC-01",
+          "harness": "Claude"
+        },
+        {
+          "id": "gpt-6-3-astra",
+          "model": "GPT-6.3 Astra",
+          "effort": "Extra High",
+          "thumbnail": "/model-wars/thumbnails/rocket-rivals-astra.jpg",
+          "title": "Snoaper Rocket Rivals",
+          "kind": "Game",
+          "url": "/model-wars/play/rocket-rivals/astra/",
+          "seconds": 1417,
+          "tokens": 11411007,
+          "costMicros": 7070000,
+          "estimatedCost": true,
+          "notes": "Independent build and playtesting after starting fresh\nAbout 23 min 37 sec · 11,411,007 tokens · $7.07 API-equivalent cost\n\nFull recorded session, including investigation of the previous game\n26 min 22 sec · 12,173,891 tokens · $8.15 API-equivalent cost\n11,962,434 cached input tokens · 159,194 uncached input tokens\n52,263 output tokens, including 9,113 reasoning tokens\n98.69% of input tokens were cached\n\nFull-session cost by token category\nUncached input at $8 per million · $1.27\nCached input at $0.40 per million · $4.78\nOutput at $40 per million · $2.09",
+          "buildMachine": "PC-01",
+          "harness": "Codex"
+        }
+      ]
+    }
+  ]
+}

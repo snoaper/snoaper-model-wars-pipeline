@@ -1,0 +1,519 @@
+"""The worker: runs queued jobs one at a time, only when the machine is quiet, and uploads each checked run.
+
+1. Takes the run lock, so only one run happens at a time (mw run and mw escapetest take it too).
+2. Cleans up after any run that was cut off: stops its leftover processes, sets its partial bundle aside under
+   data/interrupted/, deletes its sandbox, unloads the engines and queues the job again.
+3. Uploads any checked bundles still waiting in the outbox.
+4. Until the queue is empty: runs the machine-quiet check; if the machine isn't quiet, waits and looks again (up to
+   WORKER_WAIT_MIN minutes, then leaves the rest for the next day). Otherwise picks the first job whose model fits
+   in free memory, runs it, records the outcome on the job, and uploads the run.
+5. Stops the engines it started, and sends one notification with what happened.
+
+The dashboard's buttons (asked for 19 December): Start runs `mw daily` straight away; Stop after this run lets the
+running job finish (checks, wipe, upload) and then stops, before the next job; Emergency stop stops the run now,
+throws its partial work away and puts its job back in the queue.
+"""
+import datetime as dt
+import fcntl
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from . import config, live, queue, quiet, upload
+from .engines import ENGINES
+from .run import RunBlocked, preflight, run_job
+
+LOCK = config.DATA / "run.lock"
+WORKER_STATE = config.DATA / "worker.json"
+STOP_AFTER = config.DATA / "stop-after-run"     # present: finish the running job, then stop
+RUN_BUTTON = config.DATA / "run-button.json"    # the process the dashboard's Run button started
+STOPPED_AS_ASKED = "stopped after the run, as asked"
+
+
+def _read_worker_state():
+    """What an earlier worker that was cut off left behind (None if it finished properly)."""
+    try:
+        return json.loads(WORKER_STATE.read_text())
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def stamp(msg):
+    print(f"{dt.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}  {msg}", flush=True)
+
+
+def notify(text, title="Snoaper Model Wars Pipeline"):
+    """A macOS notification, plus a line in data/logs/alerts.log."""
+    config.ensure_dirs()
+    with open(config.LOGS / "alerts.log", "a") as f:
+        f.write(f"{dt.datetime.now().isoformat(timespec='seconds')}  {text}\n")
+    script = f"display notification {json.dumps(text)} with title {json.dumps(title)}"
+    subprocess.run(["osascript", "-e", script], capture_output=True)
+
+
+@contextmanager
+def run_lock(wait_s=0, log=stamp):
+    """Hold the pipeline's run lock. Yields False if another run still holds it after wait_s seconds."""
+    config.ensure_dirs()
+    f = open(LOCK, "a+")
+    t0 = time.time()
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.time() - t0 >= wait_s:
+                f.close()
+                yield False
+                return
+            log("another run is in progress; waiting for it to finish …")
+            time.sleep(min(60, max(1, wait_s)))
+    f.seek(0)
+    f.truncate()
+    f.write(str(os.getpid()))
+    f.flush()
+    try:
+        yield True
+    finally:
+        try:
+            f.seek(0)
+            f.truncate()   # an empty lock file means nobody holds it (status() reads the holder's pid from it)
+        except OSError:
+            pass
+        fcntl.flock(f, fcntl.LOCK_UN)
+        f.close()
+
+
+def _kept_sandboxes():
+    """Sandboxes kept on purpose, because a run's checks failed: they stay for inspection."""
+    kept = {j["kept_sandbox"] for j in queue.jobs(["held"]) if j["kept_sandbox"]}
+    for run_json in config.DATA.glob("*/*/run.json"):
+        try:
+            purge = json.loads(run_json.read_text()).get("purge") or {}
+        except ValueError:
+            continue
+        if purge.get("sandbox") and not purge.get("done"):
+            kept.add(purge["sandbox"])
+    return kept
+
+
+def recover(log=stamp):
+    """Clean up after runs that were cut off. Call only while holding the run lock (so no run is in progress)."""
+    out = {"processes_stopped": [], "jobs_requeued": [], "sandboxes_deleted": [], "bundles_set_aside": []}
+    # A leftover run process names a run folder (the run root plus a 12-character run id) on its command line, or
+    # works inside one. Codex runs each command in its own process group, so stop every process under it too.
+    run_path = re.compile(re.escape(str(config.RUN_ROOT)) + r"/[0-9a-f]{12}(/|\b)")
+    ps = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout.splitlines()
+    parents, commands = {}, {}
+    for line in ps:
+        parts = line.strip().split(None, 2)
+        if len(parts) >= 2:
+            parents[int(parts[0])] = int(parts[1])
+            commands[int(parts[0])] = parts[2] if len(parts) == 3 else ""
+    mine, p = set(), os.getpid()
+    while p and p not in mine:   # this worker and everything above it
+        mine.add(p)
+        p = parents.get(p)
+    roots = {pid for pid, cmd in commands.items() if run_path.search(cmd)}
+    cwd = subprocess.run(["lsof", "-a", "-d", "cwd", "-F", "pn"], capture_output=True, text=True).stdout
+    pid = None
+    for line in cwd.splitlines():
+        if line.startswith("p"):
+            pid = int(line[1:])
+        elif line.startswith("n") and pid and (line[1:] + "/").startswith(str(config.RUN_ROOT) + "/") \
+                and line[1:].rstrip("/") != str(config.RUN_ROOT):
+            roots.add(pid)
+    children = {}
+    for c, par in parents.items():
+        children.setdefault(par, []).append(c)
+    stack, found = list(roots), set()
+    while stack:
+        p = stack.pop()
+        if p in found or p in mine:
+            continue
+        found.add(p)
+        stack.extend(children.get(p, []))
+    out["processes_stopped"] = sorted(found)
+
+    def _signal(pid, sig):
+        try:
+            os.kill(pid, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
+    for pid in out["processes_stopped"]:
+        _signal(pid, signal.SIGTERM)
+    if out["processes_stopped"]:
+        time.sleep(3)
+        for pid in out["processes_stopped"]:
+            _signal(pid, signal.SIGKILL)
+    for job in queue.jobs(["running"]):
+        if job["bundle"] and Path(job["bundle"]).exists():
+            dest = config.DATA / "interrupted" / Path(job["bundle"]).name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(job["bundle"], dest)
+            out["bundles_set_aside"].append(str(dest))
+        again = job["attempts"] < job["max_attempts"]
+        queue.update(job["id"], event="interrupted", note=f"run {job['run_id']} was cut off",
+                     status="queued" if again else "failed",
+                     detail=f"run {job['run_id']} was cut off" + ("" if again else "; out of attempts"))
+        out.setdefault("jobs_requeued" if again else "jobs_failed", []).append(job["id"])
+    kept = _kept_sandboxes()
+    if config.RUN_ROOT.exists():
+        for d in config.RUN_ROOT.iterdir():
+            if d.is_dir() and str(d) not in kept:
+                shutil.rmtree(d, ignore_errors=True)
+                out["sandboxes_deleted"].append(d.name)
+    crashed = _read_worker_state()
+    for name, eng in ENGINES.items():
+        try:
+            if eng.is_up() and (name != "ollama" or eng.started_by_mw()):
+                eng.unload_all()
+                if crashed is not None and name not in crashed.get("engines_before", []):
+                    eng.stop()   # started by a worker that was cut off: nothing else wants it running
+                    out.setdefault("engines_stopped", []).append(name)
+        except Exception as e:
+            log(f"couldn't unload {name}: {e}")
+    WORKER_STATE.unlink(missing_ok=True)
+    if any(out.values()):
+        log(f"cleaned up after an interrupted run: {out}")
+    return out
+
+
+def _upload_status(bundle, kind, log):
+    if kind == "test":
+        return "not uploaded (pipeline test)"
+    ok, why = upload.configured()
+    if not ok:
+        return f"waiting in the outbox: {why}"
+    try:
+        got = upload.publish(Path(bundle), log=log)
+        if got.get("listed"):
+            return f"uploaded, verified and listed under {got['listed']['round']}"
+        return f"uploaded and verified, not listed: {got.get('not_listed_because')}"
+    except Exception as e:
+        notify(f"Upload of {Path(bundle).name} failed: {e}")
+        return f"upload failed, kept in the outbox: {e}"
+
+
+def run_one(job, q, log=stamp):
+    """Run one job and record the outcome on it."""
+    attempt = queue.start(job["id"], os.getpid())
+    prompt_file = config.DATA / "job-prompts" / f"{job['id']}.md"
+    prompt_file.parent.mkdir(parents=True, exist_ok=True)
+    prompt_file.write_text(job["prompt_text"])
+    info = {"id": job["id"], "attempt": attempt, "launched_by": os.environ.get("MWP_LAUNCHED_BY", "mw worker"),
+            "queued_at": job["created_at"], "source": job["source"]}
+
+    def on_start(run_id, run_dir, bundle):
+        queue.update(job["id"], run_id=run_id, run_dir=str(run_dir), bundle=str(bundle))
+
+    log(f"job #{job['id']}: {job['model']} · {job['prompt_id']} · effort {job['effort']} (attempt {attempt})")
+    try:
+        record, bundle = run_job(job["model"], str(prompt_file), job["effort"], engine=job["engine"],
+                                 timeout_min=job["timeout_min"], log=log, job=info, quiet=q, on_start=on_start,
+                                 prompt_source=job["prompt_file"], context=job["context"])
+    except RunBlocked as e:
+        live.end("waiting" if e.transient else "blocked", str(e), job_id=job["id"])
+        if e.transient:
+            queue.wait(job["id"], str(e))
+        else:
+            queue.finish(job["id"], "blocked", str(e))
+        log(f"job #{job['id']} {'waiting' if e.transient else 'blocked'}: {e}")
+        return "waiting" if e.transient else "blocked"
+    except Exception as e:
+        live.end("error", f"{type(e).__name__}: {e}", job_id=job["id"])
+        state = queue.fail_or_retry(job["id"], f"{type(e).__name__}: {e}")
+        log(f"job #{job['id']} hit a pipeline error ({type(e).__name__}: {e}); {state}")
+        if state == "failed":
+            notify(f"Job #{job['id']} failed after {attempt} attempts: {type(e).__name__}: {e}"[:200])
+        return state
+    finally:
+        prompt_file.unlink(missing_ok=True)
+
+    v, purge = record["validation"], record.get("purge") or {}
+    if v["passed"] and purge.get("done") and record["status"] != "complete" and job["prompt_kind"] != "test":
+        # Only complete runs are sent. One try: it isn't put back in the queue; `mw retry` does that.
+        why = record.get("status_detail") or "it did not finish"
+        reason = f"{why if record['status'] == 'failed' else record['status'] + ': ' + why}; nothing was sent"
+        queue.finish(job["id"], "failed", reason, result=record["status"], bundle=str(bundle), upload="not sent")
+        live.end("failed", reason, job_id=job["id"])
+        notify(f"Job #{job['id']} failed: {reason}"[:200])
+        log(f"job #{job['id']} failed: {reason}. mw retry {job['id']} puts it back in the queue")
+        return "failed"
+    if v["passed"] and purge.get("done"):
+        live.step("upload")
+        upload_state = _upload_status(bundle, job["prompt_kind"], log)
+        listed = upload_state.startswith("uploaded, verified and listed")
+        if listed:
+            live.step("listed")
+        live.end("listed" if listed else "stored" if upload_state.startswith("uploaded") else "not sent", upload_state, job_id=job["id"])
+        queue.finish(job["id"], "done", f"{record['status']}; {upload_state}", result=record["status"],
+                     bundle=str(bundle), upload=upload_state)
+        log(f"job #{job['id']} done: {record['status']} in {record['timing']['elapsed_seconds']} s; {upload_state}")
+        return "done"
+    detail = "; ".join(v["problems"]) or f"purge incomplete: {purge}"
+    queue.finish(job["id"], "held", detail, result=record.get("status"), bundle=str(bundle),
+                 kept_sandbox=purge.get("sandbox"))
+    live.end("held", detail, job_id=job["id"])
+    notify(f"Job #{job['id']} is held: its checks before delete failed. {detail[:120]}")
+    log(f"job #{job['id']} held: {detail}")
+    return "held"
+
+
+def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
+    """Run the queue until it's empty, or until the machine has stayed busy (or short of memory) for wait_min minutes
+    in a row. until ("HH:MM") stops it starting new jobs after that time of day."""
+    wait_min = config.WORKER_WAIT_MIN if wait_min is None else wait_min
+    stop_at = None
+    if until:
+        h, m = (int(x) for x in until.split(":"))
+        stop_at = dt.datetime.now().replace(hour=h, minute=m, second=0, microsecond=0)
+        if stop_at <= dt.datetime.now():
+            stop_at += dt.timedelta(days=1)
+    summary = {"ran": [], "outcomes": {}, "stopped_because": None, "uploads": None}
+    STOP_AFTER.unlink(missing_ok=True)   # a request from an earlier run doesn't carry over
+    with run_lock(wait_s=wait_min * 60, log=log) as got:
+        if not got:
+            summary["stopped_because"] = "another run held the lock the whole time"
+            log(summary["stopped_because"])
+            return summary
+        recover(log)
+        engines_before = {n for n, e in ENGINES.items() if e.is_up()}
+        WORKER_STATE.write_text(json.dumps({"pid": os.getpid(), "started_at": dt.datetime.now().isoformat(),
+                                            "engines_before": sorted(engines_before)}))
+        uploaded, failed = upload.publish_pending(log=log)
+        summary["uploads"] = {"uploaded": uploaded, "waiting": failed}
+        if uploaded or failed:
+            log(f"outbox: {len(uploaded)} uploaded, {len(failed)} still waiting")
+        waiting_since = None
+
+        def waited_too_long():
+            nonlocal waiting_since
+            waiting_since = waiting_since or time.time()
+            return time.time() - waiting_since >= wait_min * 60
+
+        try:
+            while True:
+                if STOP_AFTER.exists():
+                    summary["stopped_because"] = STOPPED_AS_ASKED
+                    break
+                if max_jobs is not None and len(summary["ran"]) >= max_jobs:
+                    summary["stopped_because"] = f"ran the maximum of {max_jobs} jobs"
+                    break
+                if stop_at and dt.datetime.now() >= stop_at:
+                    summary["stopped_because"] = f"it's past {until}, when no new job may start"
+                    break
+                jobs = queue.ready()
+                if not jobs:
+                    later = [j for j in queue.jobs(["queued", "waiting"]) if j["not_before"] > time.time()]
+                    soonest = min((j["not_before"] for j in later), default=None)
+                    if soonest and soonest - time.time() < wait_min * 60:
+                        _nap(max(1, soonest - time.time()))
+                        continue
+                    summary["stopped_because"] = "the queue is empty" if not later else "only retries for later remain"
+                    break
+                q = quiet.check()
+                if skip_quiet and not q["quiet"]:
+                    q["skipped"] = "the quiet check was skipped for this run (mw worker --skip-quiet), so its timings may be skewed"
+                    log("machine not quiet, but the check is skipped: " + "; ".join(q["reasons"]))
+                if not q["quiet"] and not skip_quiet:
+                    reason = "machine not quiet: " + "; ".join(q["reasons"])
+                    for j in jobs:
+                        queue.wait(j["id"], reason)
+                    if waited_too_long():
+                        summary["stopped_because"] = reason
+                        break
+                    log(f"{reason}. Looking again in {config.WORKER_RECHECK_S // 60} min.")
+                    _nap(config.WORKER_RECHECK_S)
+                    continue
+                pick = None
+                for j in jobs:
+                    try:
+                        pre = preflight(j["model"], j["effort"], j["engine"], log=log)
+                    except RunBlocked as e:
+                        queue.finish(j["id"], "blocked", str(e))
+                        summary["outcomes"][j["id"]] = "blocked"
+                        log(f"job #{j['id']} blocked: {e}")
+                        continue
+                    if pre["free_gb"] >= pre["need_gb"]:
+                        pick = j
+                        break
+                    queue.wait(j["id"], f"memory: {pre['free_gb']} GB free, needs {pre['need_gb']} GB")
+                if pick is None:
+                    if not queue.ready():
+                        continue
+                    if waited_too_long():
+                        summary["stopped_because"] = "not enough free memory for any queued job"
+                        break
+                    log(f"not enough free memory for any queued job. Looking again in {config.WORKER_RECHECK_S // 60} min.")
+                    _nap(config.WORKER_RECHECK_S)
+                    continue
+                waiting_since = None
+                outcome = run_one(pick, q, log)
+                summary["ran"].append(pick["id"])
+                summary["outcomes"][pick["id"]] = outcome
+        finally:
+            for name, eng in ENGINES.items():
+                if name not in engines_before and eng.is_up():
+                    try:
+                        eng.unload_all()
+                    except Exception:
+                        pass
+                    eng.stop()
+            WORKER_STATE.unlink(missing_ok=True)
+            if summary["stopped_because"] == STOPPED_AS_ASKED:
+                STOP_AFTER.unlink(missing_ok=True)
+    left = len(queue.jobs(["queued", "waiting"]))
+    log(f"worker finished: {summary['stopped_because']}. Ran {len(summary['ran'])} jobs: {summary['outcomes']}")
+    if summary["ran"] or (summary["stopped_because"] or "").startswith(("machine not quiet", "not enough")):
+        done = sum(1 for o in summary["outcomes"].values() if o == "done")
+        why = summary["stopped_because"]
+        n = len(summary["ran"])
+        notify(f"Ran {n} job{'' if n == 1 else 's'} ({done} done). {why[0].upper() + why[1:]}."
+               + (f" {left} still queued." if left else ""))
+    return summary
+
+
+# ---------- the dashboard's Run, Stop after this run and Emergency stop ----------
+
+def _nap(seconds):
+    """Sleep, but wake early if someone asked the worker to stop after this run."""
+    end = time.time() + seconds
+    while time.time() < end and not STOP_AFTER.exists():
+        time.sleep(min(2, max(0.05, end - time.time())))
+
+
+def _command(pid):
+    if not pid:
+        return ""
+    return subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+
+
+def _mw_kind(cmd):
+    """'daily', 'worker', 'run' … for a pipeline command line of this project, else None."""
+    m = re.search(re.escape(str(config.PROJECT / "mw")) + r"\s+(\w+)", cmd)
+    return m.group(1) if m else None
+
+
+def status():
+    """Is a run going? The run lock names its holder (the worker, or a single mw run); the Run button's process
+    covers the seconds before it takes the lock (syncing prompts)."""
+    out = {"running": False, "pid": None, "kind": None, "since": None, "button_pid": None,
+           "stop_after": STOP_AFTER.exists()}
+    try:
+        pid = int(LOCK.read_text().strip() or 0)
+    except (FileNotFoundError, ValueError):
+        pid = 0
+    kind = _mw_kind(_command(pid))
+    if kind and kind != "dashboard":
+        out.update(running=True, pid=pid, kind=kind)
+    try:
+        b = json.loads(RUN_BUTTON.read_text())
+        if _mw_kind(_command(b["pid"])):
+            out.update(running=True, button_pid=b["pid"], kind=out["kind"] or "starting")
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        pass
+    state = _read_worker_state()
+    if out["running"]:
+        out["since"] = (state or {}).get("started_at")
+    return out
+
+
+def start_from_button():
+    """The dashboard's Run button: start what the 06:00 schedule runs (mw daily), kept awake, now."""
+    st = status()
+    if st["running"]:
+        return False, "the pipeline is already running"
+    config.ensure_dirs()
+    STOP_AFTER.unlink(missing_ok=True)
+    logf = open(config.LOGS / "daily.log", "a")
+    env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_GB.UTF-8", "HOME": os.environ.get("HOME", ""),
+           **{k: v for k, v in os.environ.items() if k.startswith("MWP_")},   # e.g. a test's own data folder
+           "MWP_LAUNCHED_BY": "the dashboard's Start button"}
+    p = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-s", sys.executable, "-I", str(config.PROJECT / "mw"), "daily"],
+                         cwd=str(config.PROJECT), stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT,
+                         env=env, start_new_session=True)
+    logf.close()
+    threading.Thread(target=p.wait, daemon=True).start()   # no zombie when it ends
+    RUN_BUTTON.write_text(json.dumps({"pid": p.pid, "at": time.time()}))
+    return True, p.pid
+
+
+def set_stop_after(on):
+    if on:
+        if not status()["running"]:
+            return False, "nothing is running"
+        STOP_AFTER.write_text(dt.datetime.now().isoformat(timespec="seconds"))
+    else:
+        STOP_AFTER.unlink(missing_ok=True)
+    return True, None
+
+
+def emergency_stop(log=stamp):
+    """Stop the running pipeline now: the worker and everything under it, then the same clean-up as after a crash
+    (its sandbox deleted, engines unloaded, its partial bundle set aside). Its job goes back in the queue without
+    using up an attempt, and nothing from the run is sent."""
+    st = status()
+    if not st["running"]:
+        return False, "nothing is running"
+    ps = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True).stdout.split()
+    parents = {int(ps[i]): int(ps[i + 1]) for i in range(0, len(ps) - 1, 2)}
+    mine, p = set(), os.getpid()
+    while p and p not in mine:   # never this process or anything above it
+        mine.add(p)
+        p = parents.get(p)
+    children = {}
+    for c, par in parents.items():
+        children.setdefault(par, []).append(c)
+    stack, found = [x for x in (st["pid"], st["button_pid"]) if x], set()
+    while stack:
+        p = stack.pop()
+        if p in found or p in mine:
+            continue
+        found.add(p)
+        stack.extend(children.get(p, []))
+
+    def alive(pid):
+        try:
+            os.kill(pid, 0)
+            return True
+        except (ProcessLookupError, PermissionError):
+            return False
+    for pid in found:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
+    t0 = time.time()
+    while time.time() - t0 < 5 and any(alive(pid) for pid in found):
+        time.sleep(0.2)
+    for pid in found:
+        if alive(pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+    STOP_AFTER.unlink(missing_ok=True)
+    RUN_BUTTON.unlink(missing_ok=True)
+    with run_lock(wait_s=20, log=log) as got:
+        if not got:
+            return False, "the run was stopped, but its lock is still held; the clean-up happens on the next run"
+        rec = recover(log)
+    back = rec.get("jobs_requeued", []) + rec.get("jobs_failed", [])
+    for jid in back:
+        j = queue.get(jid)
+        queue.update(jid, event="stopped", note="emergency stop", status="queued", worker_pid=None,
+                     attempts=max(0, (j["attempts"] if j else 1) - 1),
+                     detail="stopped by the emergency stop; back in the queue")
+    live.mark_ended("stopped", "Emergency stop: the run was stopped, nothing was sent, and its job is back in the queue")
+    log(f"emergency stop: stopped {len(found)} processes; jobs back in the queue: {back}")
+    notify("Emergency stop: the pipeline stopped" + (f"; job #{back[0]} is back in the queue." if back else "."))
+    return True, {"processes_stopped": len(found), "jobs_back": back}

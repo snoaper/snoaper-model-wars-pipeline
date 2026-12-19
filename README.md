@@ -1,0 +1,133 @@
+# Snoaper Model Wars Pipeline
+
+The pipeline behind the local-model results on [Model Wars](https://snoaper.uk/model-wars/). It runs the same prompt
+against AI models on a Mac, measures each run, and publishes the result with its full record. It's open source so
+anyone can see exactly how a result was made, or run the same test themselves and compare.
+
+## How it works
+
+The pipeline runs every morning at 06:00, or when you press Start on the dashboard. For each job in the queue (one
+model, one prompt, one effort level), it:
+
+1. **Waits for a quiet Mac:** on mains power, CPU and GPU idle, nothing heavy running, so timings are fair.
+2. **Loads the model fresh** on exo or, for models exo can't run, Ollama. Every model is unloaded and every cache
+   cleared first, so nothing carries over from an earlier run.
+3. **Seals a sandbox.** Codex CLI runs in a macOS sandbox with an empty workspace. Its only way out is a proxy to the
+   local model, which records every request. 19 checks prove the sandbox holds before each run.
+4. **Builds.** The model gets the round's prompt plus fixed delivery rules, and builds a self-contained `index.html`.
+5. **Checks the run.** The record must be complete, Codex's token counts must match the engine's, the first request
+   must show no cached input, and every file must match its hash.
+6. **Wipes** the sandbox, the caches and the loaded model.
+7. **Uploads** the build and its record to snoaper.uk, reads everything back to check it, and only then deletes the
+   local copy. This is plain code: there's no AI in it and no approval step.
+
+A run that fails, or stalls for 20 minutes with no activity, is never published. It's recorded with the reason, and
+the pipeline moves on to the next job. A live dashboard, in its own Mac app, shows the queue and the running job.
+
+There are diagrams of all this in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Validate our results
+
+The pipeline is public so anyone can check a Model Wars result from a local model, or run the same test on their
+own machine and compare. Everything that decides a run is in this repository:
+
+- **The prompt.** Each round's task, exactly as shown on [snoaper.uk/model-wars](https://snoaper.uk/model-wars/), is
+  in `prompts/site/`. The pipeline adds two things the page doesn't show. One is the isolation rules in
+  `isolation-block.txt`. The other is the delivery rules (`DELIVERY` in `mwp/run.py`): a self-contained `index.html`,
+  no build step and no external requests. `compose_prompt` in `mwp/run.py` puts them together. Every model gets the
+  same text, word for word.
+- **The harness.** Codex CLI drives the model. Its settings are in `mwp/codex_model_template.json`, and `mwp/codex.py`
+  and `mwp/run.py` show how a run starts. The effort and context size are on each card.
+- **The engines.** exo (Apple MLX) or Ollama, chosen as described in "Which engine runs a model" in [docs/USAGE.md](docs/USAGE.md). The model
+  id, weights and quantisation are in each card's run details.
+- **The sandbox.** `mwp/sandbox.py` holds the macOS sandbox profile. A run can only see its own workspace, and it has
+  no network except the local engine.
+- **The measurements.** Tokens come from the engine's own usage figures, which `mwp/proxy.py` records for every
+  request. Output speed per request is output tokens divided by the time between the first and last streamed token,
+  for requests of at least 20 tokens over at least 1 second. Elapsed time runs from when the prompt is sent to Codex
+  until Codex reports the turn finished (`mwp/codex.py`).
+- **The API-equivalent cost.** These runs cost nothing: they run locally. The figure is what the same tokens would cost
+  at the model's OpenRouter list price, with cached input at the cached price (`mwp/pricing.py`). A model is only
+  priced on an exact name match, never a guess. Cards that say "not priced" had no listing.
+- **The machine.** `MAC-01` on the cards is a MacBook Pro with an M5 Max and 48 GB of unified memory.
+
+To reproduce a run, install Codex CLI and exo or Ollama, then run `./mw run` (see Quick start) with the same model, round,
+effort and context size. Leave uploading off. Compare your build, tokens and timing with the card's run details.
+Speed and timing vary with hardware. The tokens and the build should be close to ours.
+
+## What you need
+
+- A Mac with Apple silicon. The sandbox uses macOS's own sandboxing. It was built and tested on macOS 26.
+- Python 3.9 or later. The pipeline uses only the standard library, so there's nothing to install.
+- [Codex CLI](https://github.com/openai/codex).
+- [exo](https://github.com/exo-explore/exo), [Ollama](https://ollama.com), or both.
+- For the dashboard app and the screenshot tool: the Xcode Command Line Tools (Swift).
+
+## Quick start
+
+```bash
+./mw engine start
+```
+
+```bash
+./mw model pull qwen4:35b-a3b
+```
+
+```bash
+./mw selftest
+```
+
+```bash
+./mw run --model qwen4:35b-a3b --prompt prompts/site/one-prompt-youtube-games.md --effort high
+```
+
+These commands start the engines, download a model, prove the sandbox holds, then run one round's prompt against the
+model. The result and its full record land in `data/outbox/<run id>/`. `./mw run` never uploads anything. Every other
+command, the queue and the dashboard are in [docs/USAGE.md](docs/USAGE.md).
+
+## Settings
+
+The dashboard app, **Snoaper Model Wars Pipeline** (build it with `./app/build.sh`), has a **Settings** button. Set
+everything there:
+
+- **Sign-ins.** These are the upload token for your site, and a Hugging Face token if you need to download models that
+  need a Hugging Face account. Tokens go straight into the macOS Keychain. They're never written to a file and never
+  shown again. For the upload token, the panel shows only its fingerprint, which goes on your site.
+- **Upload.** Uploading is off when you start, so your runs stay on your Mac. To publish your own results, connect
+  the site end to your own Cloudflare account ([docs/UPLOAD.md](docs/UPLOAD.md), "Your own site"). Then fill in
+  your site's addresses and turn uploading on.
+- **Prompts, apps, schedule.** Where the round prompts come from (snoaper.uk's, so your results compare with ours),
+  where Codex, exo and Ollama are installed, the daily start time and the model folder limit.
+
+Settings are saved in `data/settings.json`, which stays on your Mac.
+
+## What's in this repository
+
+| Path | What it is |
+|---|---|
+| `mw` | the command line: `./mw --help` |
+| `mwp/` | the pipeline: runs, queue, worker, checks, pricing, upload, settings and the dashboard server |
+| `mwp/engines/` | exo and Ollama |
+| `mwp/web/` | the dashboard page |
+| `app/` | the Mac app around the dashboard, and the screenshot tool for game cards (Swift) |
+| `prompts/site/` | each Model Wars round's prompt, copied from snoaper.uk by `./mw prompts sync` |
+| `isolation-block.txt` | the isolation rules added after every prompt |
+| `site-worker/` | the Cloudflare Worker that receives uploads and lists result cards, with a blank `wrangler.toml` to fill in for your own Cloudflare account |
+| `tests/` | tests for the upload and the Worker |
+| `docs/` | the details: [USAGE.md](docs/USAGE.md) (every command and stage), [ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams), [UPLOAD.md](docs/UPLOAD.md) (how results reach the site) |
+
+`data/` holds this machine's runs, queue and ledger. It's made on first use and isn't in the repository.
+
+## Tests
+
+```bash
+python3 tests/upload_test.py
+```
+
+```bash
+/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/worker_test.mjs
+```
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
