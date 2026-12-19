@@ -231,8 +231,8 @@ def fail_or_retry(job_id, detail, retry_after_s=600):
 
 
 def retry(job_id, top=False):
-    """Put a finished job back in the queue (it keeps its prompt copy and gets fresh attempts). top=True puts it
-    first in line, as the dashboard's Retry button does."""
+    """Put a finished job back in the queue with fresh attempts and its round's current wording (the prompt file as it
+    is now, not the copy it last ran). top=True puts it first in line, as the dashboard's Retry button does."""
     job = get(job_id)
     if not job:
         return None, f"there is no job #{job_id}"
