@@ -330,10 +330,14 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                     summary["stopped_because"] = "the queue is empty" if not later else "only retries for later remain"
                     break
                 q = quiet.check()
-                if skip_quiet and not q["quiet"]:
-                    q["skipped"] = "the quiet check was skipped for this run (mw worker --skip-quiet), so its timings may be skewed"
-                    log("machine not quiet, but the check is skipped: " + "; ".join(q["reasons"]))
-                if not q["quiet"] and not skip_quiet:
+                busy_ok = skip_quiet or not config.settings().get("only_when_quiet", True)   # read each time: applies at the next check
+                if busy_ok and not q["quiet"]:
+                    q["skipped"] = ("the quiet check was skipped for this run (mw worker --skip-quiet), so its timings may be skewed"
+                                    if skip_quiet else "'Only run when this Mac has the GPU to itself' is off in Settings, so this run shared the Mac "
+                                    "with other work and its timings may be slower than on a quiet Mac")
+                    log("machine not quiet, but " + ("the check is skipped" if skip_quiet else "Settings let rounds run when the Mac is busy")
+                        + ": " + "; ".join(q["reasons"]))
+                if not q["quiet"] and not busy_ok:
                     reason = "machine not quiet: " + "; ".join(q["reasons"])
                     for j in jobs:
                         queue.wait(j["id"], reason)

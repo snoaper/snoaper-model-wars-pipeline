@@ -134,6 +134,12 @@ def _n(x):
     return f"{x:,}" if isinstance(x, int) else "?"
 
 
+def ran_busy(record):
+    """Whether the run started on a Mac that wasn't quiet (Settings allowed it, or the check was skipped by hand)."""
+    q = (record.get("machine_state_at_start") or {}).get("quiet_check") or {}
+    return q.get("quiet") is False and bool(q.get("skipped"))
+
+
 def card(record, round_, title, play_url):
     """The result card, as the site's catalog has them."""
     model, engine, tokens, cost = record["model"], record["engine"], record["tokens"], record["cost"]
@@ -150,6 +156,9 @@ def card(record, round_, title, play_url):
     ]
     if cost.get("price_basis"):
         lines.append("API-equivalent cost estimated from the " + cost["price_basis"].rstrip(".") + ".")
+    if ran_busy(record):
+        lines.append("The Mac was busy with other work when this run started, so its time may be slower than on a "
+                     "quiet Mac.")
     elapsed = (record.get("timing") or {}).get("elapsed_seconds")
     return {
         "id": result_id(record["run_id"]),

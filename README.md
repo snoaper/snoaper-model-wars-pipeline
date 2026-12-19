@@ -12,7 +12,9 @@ day (an MLX build for exo when Hugging Face has one, otherwise Ollama's), gives 
 test passes queues every round for it: two rounds per category go to the front, the rest to the back. Then for each
 job in the queue (one model, one prompt, one effort level), it:
 
-1. **Waits for a quiet Mac:** on mains power, CPU and GPU idle, nothing heavy running, so timings are fair.
+1. **Waits for a quiet Mac:** on mains power, CPU and GPU idle, nothing heavy running, so timings are fair. (Settings:
+   **Only run when this Mac has the GPU to itself**, on by default. Off, rounds run anyway and their cards say the Mac
+   was busy.)
 2. **Loads the model fresh** on exo or, for models exo can't run, Ollama. Every model is unloaded and every cache
    cleared first, so nothing carries over from an earlier run.
 3. **Seals a sandbox.** Codex CLI runs in a macOS sandbox with an empty workspace. Its only way out is a proxy to the

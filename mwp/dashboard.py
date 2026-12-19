@@ -205,15 +205,16 @@ def save_settings(body):
     labels = {"machine": "Machine name", "prompts_from": "Prompts from", "upload_endpoint": "Upload address",
               "upload_catalog": "Site catalog", "site_page": "Results page", "codex": "Codex CLI",
               "exo_app": "exo app", "ollama_app": "Ollama app", "model_folder_limit_gb": "Model folder limit",
-              "daily_at": "Daily start time", "upload_on": "Upload", "publish": "Publishing"}
+              "daily_at": "Daily start time", "upload_on": "Upload", "publish": "Publishing",
+              "only_when_quiet": "Only run when this Mac has the GPU to itself"}
     unknown = [k for k in body if k not in labels]
     if unknown:
         return False, "can't change " + ", ".join(sorted(unknown))
     ch = {}
     for k, v in body.items():
-        if k == "upload_on":
+        if k in ("upload_on", "only_when_quiet"):
             if not isinstance(v, bool):
-                return False, "Upload: on or off"
+                return False, f"{labels[k]}: on or off"
             ch[k] = v
         elif k == "publish":
             if v not in ("off", "cloudflare", "site"):

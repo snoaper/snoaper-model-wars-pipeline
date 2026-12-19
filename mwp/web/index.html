@@ -958,6 +958,8 @@ function settingsForm() {
       ${sfield("machine", "Machine name", "How this Mac is named on cards and in records")}
       ${sfield("daily_at", "Daily start time", "When the pipeline starts by itself", "time")}
       ${sfield("model_folder_limit_gb", "Model folder limit (GB)", "How much space downloaded models may take", "number", 'min="10" step="1" inputmode="numeric"')}</div>
+      <label class="scheck" for="sf-only_when_quiet"><input id="sf-only_when_quiet" type="checkbox" aria-describedby="sf-only_when_quiet-note" ${st.only_when_quiet !== false ? "checked" : ""}>Only run when this Mac has the GPU to itself</label>
+      <span class="note" id="sf-only_when_quiet-note">On (recommended): a round waits until no other heavy work is using the GPU, CPU or memory, so its time and speed are genuine. Off: rounds run alongside other work, and each one's record and result card say the Mac was busy.</span>
     </fieldset>
     <p class="serr" id="set-err" role="alert"></p>
     <div class="sfoot"><button type="button" class="plain" data-sact="close">Cancel</button><button type="submit" class="ctl go">Save settings</button></div>
@@ -980,6 +982,8 @@ async function saveSettings() {
   }
   const box = $("sf-upload_on");
   if (box && box.checked !== !!st.upload_on) ch.upload_on = box.checked;
+  const sole = $("sf-only_when_quiet");
+  if (sole && sole.checked !== (st.only_when_quiet !== false)) ch.only_when_quiet = sole.checked;
   if (!Object.keys(ch).length) { $("settings").close(); return; }
   try {
     SET = await post("/api/settings", ch);

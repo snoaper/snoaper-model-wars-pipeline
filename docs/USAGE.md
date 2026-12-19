@@ -187,6 +187,8 @@ Pipeline tests (prompts marked `kind: test`) go to `data/test-runs/` instead of 
       - no other heavy work running: test browsers, builds, other model servers, virtual machines.
 
       If it isn't quiet, every job waits with the reason, and the worker looks again every 5 minutes. After 3 hours without a quiet spell it stops and leaves the jobs for the next day.
+
+      This is the Settings option **Only run when this Mac has the GPU to itself**, on by default. Turned off, rounds run alongside other work: the run's record keeps the check's measurements and says it was skipped, and its result card says "The Mac was busy with other work when this run started, so its time may be slower than on a quiet Mac." The check is at the start of each run; it doesn't stop another program starting during one.
    2. Picks the highest-priority job whose model fits in free memory. If none fits, it waits in the same way.
    3. Runs it as `mw run` does, and records the outcome on the job:
       - **done:** the run was checked and purged. A benchmark run is uploaded straight away.
