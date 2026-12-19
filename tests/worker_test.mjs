@@ -12,7 +12,7 @@ if (typeof URL === "undefined") {
   };
 }
 import { merge, validateCatalog, cleanResult, resultLink, validId, segments, validRunId, validBuildPath,
-         normalisePrompt, taskOf, BOUNDARY_START, contentType, hex, roundsOnly, listingOf } from "../site-worker/worker.js";
+         normalisePrompt, taskOf, BOUNDARY_START, contentType, hex, roundsOnly, listingOf, readChecks } from "../site-worker/worker.js";
 
 let passed = 0, failed = 0;
 function check(name, fn) {
@@ -98,6 +98,15 @@ check("a card keeps when it was made, as a time or a date", () =>
   cleanResult({ ...card, completedAt: "2026-12-19T12:04:31.250Z" }).completedAt === "2026-12-19T12:04:31.250Z"
   && cleanResult({ ...card, completedAt: " 2026-12-17 " }).completedAt === "2026-12-17"
   && !("completedAt" in cleanResult(card)) && !("completedAt" in cleanResult({ ...card, completedAt: "" })));
+const CHECKS = { passed: 1, total: 2, items: [
+  { name: "2 kg, 60°, 500 N for 0.04 s, no air", pass: true, expected: "8.83 m", got: "8.83 m" },
+  { name: "With air", pass: false, expected: "38.57 m", got: "40.78 m" }], version: "abc123def456" };
+check("a card keeps its round checks exactly as sent", () =>
+  JSON.stringify(cleanResult({ ...card, checks: CHECKS }).checks) === JSON.stringify(CHECKS)
+  && !("checks" in cleanResult(card)) && readChecks(null) === null);
+check("check counts that don't match the checks are refused", () => throws(() => cleanResult({ ...card, checks: { ...CHECKS, passed: 2 } }))
+  && throws(() => readChecks({ passed: 0, total: 1, items: [{ name: "x", pass: "yes" }] }))
+  && throws(() => readChecks({ passed: 0, total: 0, items: "none" })));
 check("a card with a date that isn't one is refused", () =>
   ["17/12/2026", "2026-02-30", "soon", 20261217].every((d) => throws(() => cleanResult({ ...card, completedAt: d }), d)));
 check("an older card without a date gets the time it was listed; a dated card keeps its own", () => {

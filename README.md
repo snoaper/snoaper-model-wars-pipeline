@@ -130,11 +130,12 @@ Settings are saved in `data/settings.json`, which stays on your Mac.
 | `mwp/` | the pipeline: runs, queue, worker, checks, pricing, upload, settings and the dashboard server |
 | `mwp/engines/` | exo and Ollama |
 | `mwp/web/` | the dashboard page |
-| `app/` | the Mac app around the dashboard, and the screenshot tool for game cards (Swift) |
-| `prompts/site/` | each Model Wars round's prompt, copied from snoaper.uk by `./mw prompts sync` |
+| `app/` | the Mac app around the dashboard, the screenshot tool for game cards and the check tool for engineering rounds (Swift) |
+| `mwp/checks/` | each engineering round's automatic checks, run in the build's page (see [USAGE.md](docs/USAGE.md#uploading-to-snoaperuk)) |
+| `prompts/site/` | each Model Wars round's prompt, copied from snoaper.uk by `./mw prompts sync`, with its starter files in `inputs/` |
 | `isolation-block.txt` | the isolation rules added after every prompt |
 | `site-worker/` | the Cloudflare Worker that receives uploads, lists result cards and, set up from Settings, serves your own results page |
-| `tests/` | tests for model discovery, the Models switches, the upload, the publishing steps, the setup prompts and the Worker |
+| `tests/` | tests for model discovery, the Models switches, the upload, the publishing steps, the setup prompts, starter files, the round checks and the Worker |
 | `docs/` | the details: [USAGE.md](docs/USAGE.md) (every command and stage), [ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams), [UPLOAD.md](docs/UPLOAD.md) (how results reach the site), [setup-prompts/](docs/setup-prompts/) (the Setup prompts in Settings) |
 
 `data/` holds this machine's runs, queue and ledger. It's made on first use and isn't in the repository.
@@ -159,6 +160,14 @@ python3 tests/setup_prompts_test.py
 
 ```bash
 python3 tests/models_test.py
+```
+
+```bash
+python3 tests/inputs_test.py
+```
+
+```bash
+python3 tests/checks_test.py
 ```
 
 ```bash

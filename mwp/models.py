@@ -11,6 +11,8 @@ Switching it back on puts the rounds the switch removed back in the queue, in th
 The models switched off are the setting models_off in data/settings.json: discovery's name for a model it found
 (flint-1.1), or the model id for one queued by hand (qwen4:35b-a3b).
 """
+from pathlib import Path
+
 from . import config, queue
 
 DISCOVERY_SOURCES = ("discovery test: ", "discovery: ")
@@ -85,7 +87,7 @@ def restore_rounds(key):
     names = by_model()
     with queue.connect() as db:
         removed = db.execute("SELECT * FROM jobs WHERE status = 'cancelled' AND detail = ?", (OFF_NOTE,)).fetchall()
-        back = 0
+        back, files = 0, set()
         for j in removed:
             if key_of(j, names) != key and j["model"] != key:
                 continue
@@ -98,6 +100,10 @@ def restore_rounds(key):
                        (j["id"],))
             queue._event(db, j["id"], "back in the queue", "its model was switched back on in Models")
             back += 1
+            files.add(j["prompt_file"])
+    for f in files:                                    # a round whose prompt changed while it was out of the queue
+        if f and Path(f).is_file():
+            queue.refresh_prompt(f)
     return back
 
 

@@ -6,6 +6,8 @@ round: quarter-turn-puzzle-3d
 wrapper: none
 internet: false
 source: https://snoaper.uk/model-wars/catalog.json
+inputs: three.module.js, three.core.js, three.license.txt
+inputs_sha256: d0b0daeeeed9e14a84eb5d1be875c12d89fd70c800b74f00d0380ec029b25988
 ---
 Make a 3D browser puzzle game in Three.js where the board turns 90 degrees after every move. Use the supplied local Three.js library and deliver a playable build.
 

@@ -110,6 +110,22 @@ def add(model, prompt_path, effort, engine="auto", timeout_min=config.DEFAULT_TI
         return cur.lastrowid, None
 
 
+def refresh_prompt(prompt_path):
+    """A prompt file changed (a site round's new wording or starter files): jobs of it that haven't started yet take
+    the new version, so they run what the site now asks and can be listed. Runs already made are left as they were.
+    Returns the job ids changed."""
+    text = Path(prompt_path).read_text()
+    sha = hashlib.sha256(text.encode()).hexdigest()
+    with connect() as db:
+        ids = [r["id"] for r in db.execute(
+            "SELECT id FROM jobs WHERE prompt_file = ? AND status IN ('queued', 'waiting', 'blocked', 'held')"
+            " AND prompt_sha256 != ?", (str(prompt_path), sha))]
+        for i in ids:
+            db.execute("UPDATE jobs SET prompt_text = ?, prompt_sha256 = ? WHERE id = ?", (text, sha, i))
+            _event(db, i, "prompt updated", "the round's prompt changed on the site; this job now runs the new one")
+    return ids
+
+
 def get(job_id):
     with connect() as db:
         return db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()

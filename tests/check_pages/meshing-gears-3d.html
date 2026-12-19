@@ -1,0 +1,18 @@
+<!doctype html>
+<!-- A stand-in build for tests/checks_test.py. ?wrong turns both gears the same way, as a weak build might. -->
+<html><body>
+<input id="driver-teeth" value="12"><input id="driven-teeth" value="36"><input id="driver-rpm" value="90"><span id="driven-rpm"></span>
+<script>
+const wrong = location.search.includes("wrong");
+let t = 0, a1 = 0, a2 = 0;
+const val = (id) => Number(document.getElementById(id).value);
+function advance(s) {
+  const w1 = val("driver-rpm") / 60 * 2 * Math.PI, w2 = (wrong ? 1 : -1) * w1 * val("driver-teeth") / val("driven-teeth");
+  a1 += w1 * s; a2 += w2 * s; t += s;
+}
+window.modelWars = {
+  step: (s) => advance(s),
+  state: () => ({driver: {teeth: val("driver-teeth"), angle: a1}, driven: {teeth: val("driven-teeth"), angle: a2},
+                 centreDistance: val("driver-teeth") + val("driven-teeth")}),
+};
+</script></body></html>

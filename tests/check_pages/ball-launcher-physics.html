@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- A stand-in build for tests/checks_test.py. ?wrong ignores air resistance, as a weak build might. -->
+<html><body>
+<input id="mass" value="10"><input id="angle" value="30"><input id="force" value="200000"><input id="push-time" value="0.01">
+<input id="diameter" value="0.2"><input id="air" type="checkbox"><button id="launch">Launch</button>
+<span id="distance"></span><span id="flight-time"></span><span id="max-height"></span>
+<script>
+const wrong = location.search.includes("wrong");
+function fly({mass, angle, force, pushTime, diameter, air}) {
+  const v0 = force * pushTime / mass, th = angle * Math.PI / 180, k = (air && !wrong) ? 0.5 * 1.225 * 0.47 * Math.PI * (diameter / 2) ** 2 / mass : 0;
+  let x = 0, y = 0, vx = v0 * Math.cos(th), vy = v0 * Math.sin(th), t = 0, top = 0;
+  const dt = Math.max(1e-5, 2 * v0 * Math.sin(th) / 9.81 / 20000);
+  for (;;) {                                  // semi-implicit Euler, small steps
+    const v = Math.hypot(vx, vy);
+    vx += -k * v * vx * dt; vy += (-9.81 - k * v * vy) * dt;
+    const nx = x + vx * dt, ny = y + vy * dt;
+    if (ny < 0 && t > 0) { const f = y / (y - ny); return {distance: x + f * (nx - x), flightTime: t + f * dt, maxHeight: top}; }
+    x = nx; y = ny; t += dt; top = Math.max(top, y);
+  }
+}
+const val = (id) => Number(document.getElementById(id).value);
+document.getElementById("launch").onclick = () => setTimeout(() => {
+  const r = fly({mass: val("mass"), angle: val("angle"), force: val("force"), pushTime: val("push-time"),
+                 diameter: val("diameter"), air: document.getElementById("air").checked});
+  document.getElementById("distance").textContent = r.distance.toFixed(2) + " m";
+}, 600);
+window.modelWars = {launch: (i) => fly(i)};
+</script></body></html>

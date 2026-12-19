@@ -101,6 +101,8 @@ Other upload commands:
 
 Copies every round's prompt from snoaper.uk into `prompts/site/<round>.md`. Queue a job with one of these and its run is listed under that round. The model is sent the round's task (the prompt without the "This is an independent Model Wars run" paragraph), then the pipeline's own instructions: work only in this folder and deliver a self-contained index.html. Those instructions aren't shown anywhere; the dashboard and the site show only the task.
 
+A round can come with starter files, such as a starter page or the Three.js library. Sync downloads them from the same site into `prompts/site/inputs/<round>/`, and each run gets a copy in its workspace before the model starts. A run that leaves them as they were and makes nothing else counts as failed. When a round's prompt or starter files change, rounds still waiting in the queue take the new version; runs already made keep what they ran.
+
 ```bash
 ./mw queue add --model qwen4:35b-a3b --prompt prompts/site/one-prompt-youtube-games.md --effort high
 ```
@@ -205,7 +207,7 @@ Each run records the job it came from: job number, attempt, what launched it (by
 Uploading is plain code, with no AI involved. Results go live as soon as they're stored and checked; there's no approval step. For each checked, complete run in the outbox, the worker:
 1. sends every file, every file of the build, then the record, to the upload address in Settings (`snoaper.uk/api/model-wars/runs` for ours), with the token from the macOS Keychain;
 2. reads it all back and checks it against the hashes it sent, and checks the build plays at `model-wars-runs.snoaper.workers.dev/<run>/`;
-3. if the run was sent a site round's exact prompt, lists its card under that round, then checks the live catalog shows it;
+3. if the run was sent a site round's exact prompt, lists its card under that round, then checks the live catalog shows it. For the engineering rounds it first runs the round's checks (`mwp/checks/`) in the build's live page: each gives the build set inputs through `window.modelWars` and compares what it returns with the physics the prompt states, such as the ball launcher's distance within 1%. The card shows how many passed, with each check's expected and actual value. If the checks can't run, the card is listed without them;
 4. only then deletes its local copy, and writes the site's receipt to the ledger.
 
 If any step fails, nothing is deleted: the run stays in the outbox, you get a notification, and the next worker run tries again.

@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- A stand-in build for tests/checks_test.py: small time steps of Q = 0.61 a √(2gh). ?wrong keeps the flow steady
+     instead of slowing as the water falls, and lets the bottle go below empty, as a weak build might. -->
+<html><body>
+<input id="hole" value="0.92"><input id="speed" value="60"><button id="start"></button><button id="reset"></button>
+<span id="time"></span><span id="bottle-ml"></span><span id="pot-a-ml"></span><span id="pot-b-ml"></span>
+<script>
+const wrong = location.search.includes("wrong"), AREA = Math.PI * 3.5 ** 2;
+let s = {time: 0, bottle: 250, potA: 0, potB: 0};
+function step(dt) {
+  const a = Math.PI * (Number(document.getElementById("hole").value) / 20) ** 2;
+  const h = wrong ? 250 / AREA : Math.max(s.bottle, 0) / AREA;
+  let q = 0.61 * a * Math.sqrt(2 * 981 * h) * dt;
+  if (!wrong) q = Math.min(q, s.bottle);
+  s.bottle -= q; s.potA += q / 2; s.potB += q / 2; s.time += dt;
+}
+window.modelWars = {
+  reset() { s = {time: 0, bottle: 250, potA: 0, potB: 0}; },
+  simulate(seconds) { const n = Math.ceil(seconds / 0.01); for (let i = 0; i < n; i++) step(seconds / n); return {...s}; },
+};
+</script></body></html>

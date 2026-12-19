@@ -251,6 +251,25 @@ function nonEmpty(value) {
   return typeof value === "string" && value.trim() !== "";
 }
 
+// A build's round checks (mwp/checks.py): how many passed, then each check's name, pass or fail, what was expected
+// and what the build gave. The counts must agree with the items.
+export function readChecks(value) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "object" || !Array.isArray(value.items) || value.items.length > 20) {
+    throw new Error("Checks must list up to 20 items.");
+  }
+  const clip = (v, n) => String(v ?? "").slice(0, n);
+  const items = value.items.map((i) => {
+    if (!i || typeof i !== "object" || typeof i.pass !== "boolean") throw new Error("Each check needs a pass or fail.");
+    return { name: clip(i.name, 160), pass: i.pass, expected: clip(i.expected, 80), got: clip(i.got, 80) };
+  });
+  const passed = items.filter((i) => i.pass).length;
+  if (value.passed !== passed || value.total !== items.length) throw new Error("The check counts don't match the checks.");
+  const out = { passed, total: items.length, items };
+  if (typeof value.version === "string" && /^[0-9a-f]{6,64}$/.test(value.version)) out.version = value.version;
+  return out;
+}
+
 export function cleanResult(result) {
   if (!result || typeof result !== "object") throw new Error("A result must be an object.");
   const seconds = readMetric(result.seconds, "Elapsed seconds");
@@ -272,6 +291,8 @@ export function cleanResult(result) {
   if (nonEmpty(result.thumbnail)) out.thumbnail = resultLink(result.thumbnail);
   const completedAt = readDate(result.completedAt);
   if (completedAt) out.completedAt = completedAt;
+  const checks = readChecks(result.checks);
+  if (checks) out.checks = checks;
   out.seconds = seconds;
   if (hasBounds) {
     out.secondsLowerBound = low;

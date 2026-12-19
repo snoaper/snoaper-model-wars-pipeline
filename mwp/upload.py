@@ -28,7 +28,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-from . import config, keychain, listing, package, screenshot
+from . import checks, config, keychain, listing, package, screenshot
 
 SETTINGS = config.SETTINGS_FILE
 CONTENT_TYPES = {".json": "application/json", ".jsonl": "application/x-ndjson", ".zip": "application/zip",
@@ -275,6 +275,9 @@ def publish(bundle, delete_after=True, log=print):
         shot = send_screenshot(s, run_id, play, [n for n, _ in build], log)
         if shot.get("url"):
             result["thumbnail"] = shot["url"]
+        checked = run_checks(run_id, round_["id"], play, log)
+        if checked.get("ok"):
+            result["checks"] = checks.card(checked)
         _request(s, "PUT", f"{base}/listing", json.dumps({"round": round_["id"], "result": result}).encode(),
                  {"content-type": "application/json"})
         status, data, headers = _public(s["catalog_url"])
@@ -296,7 +299,7 @@ def publish(bundle, delete_after=True, log=print):
     entry = {"event": "uploaded", "run_id": run_id, "endpoint": s["endpoint"], "receipt": receipt,
              "files_verified": len(files) + 1, "build_files_verified": len(build), "play_url": play,
              "listed": listed, "not_listed_because": None if listed else not_listed, "title": title,
-             "screenshot": shot,
+             "screenshot": shot, "checks": checked if round_ else None,
              "run_json_sha256": _sha(raw), "verified_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
     if delete_after:
         review_copy = config.DATA / "previews" / bundle.name
@@ -306,6 +309,20 @@ def publish(bundle, delete_after=True, log=print):
     with open(config.LEDGER, "a") as f:
         f.write(json.dumps(entry) + "\n")
     return entry
+
+
+def run_checks(run_id, round_id, play, log=print):
+    """The round's checks (mwp/checks.py), run against the build's play address. Never fatal: without them the card
+    is listed anyway, with the reason kept in the ledger."""
+    if not checks.has(round_id):
+        return {"ok": False, "why": "the round has no checks"}
+    got = checks.run(play, round_id)
+    if got.get("ok"):
+        log(f"{run_id}: checks: {got['passed']} of {got['total']} passed"
+            + "".join(f"; failed: {i['name']} (expected {i['expected']}, got {i['got']})" for i in got["items"] if not i["pass"])[:600])
+    else:
+        log(f"{run_id}: the checks couldn't run ({got.get('why')}); listed without them")
+    return got
 
 
 def send_screenshot(s, run_id, play, build_names, log=print):

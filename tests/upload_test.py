@@ -163,6 +163,32 @@ check("the build's files are stored", (store / b.name / "build" / "js" / "game.j
 check("the local copy is deleted", not b.exists() and got.get("local_copy_deleted") is True)
 check("the ledger has the receipt", ledger()[-1]["run_id"] == b.name and ledger()[-1]["build_files_verified"] == 2)
 
+# 1b. A round with automatic checks (mwp/checks.py): the card carries how many passed and each check; when the
+# checks can't run, the card is listed without them and the ledger says why. (tests/checks_test.py runs real checks.)
+_has, _run = upload.checks.has, upload.checks.run
+ITEMS = [{"name": "No air", "pass": True, "expected": "8.83 m", "got": "8.83 m"},
+         {"name": "With air", "pass": False, "expected": "38.57 m", "got": "40.78 m"}]
+seen = []
+upload.checks.has = lambda rid: True
+upload.checks.run = lambda url, rid: seen.append((url, rid)) or {"ok": True, "passed": 1, "total": 2, "items": ITEMS,
+                                                                 "version": "abc123def456"}
+b = bundle("20261219-100010-ollama-qwen4-35b-a3b-high", round_prompt, ROUND["id"])
+got = upload.publish(b, log=noop)
+card = catalog_card(b.name)
+check("a round's checks run against the build's play address",
+      seen == [(f"http://127.0.0.1:{port}/play/{b.name}/", ROUND["id"])], seen)
+check("the card carries the check results",
+      card and card.get("checks") == {"passed": 1, "total": 2, "items": ITEMS, "version": "abc123def456"}, card)
+check("the ledger keeps the check results", (ledger()[-1].get("checks") or {}).get("passed") == 1, ledger()[-1].get("checks"))
+upload.checks.run = lambda url, rid: {"ok": False, "why": "the page didn't load"}
+b = bundle("20261219-100020-ollama-qwen4-35b-a3b-high", round_prompt, ROUND["id"])
+got = upload.publish(b, log=noop)
+card = catalog_card(b.name)
+check("when the checks can't run, the card is listed without them and the ledger says why",
+      card is not None and "checks" not in card and ledger()[-1].get("checks") == {"ok": False, "why": "the page didn't load"},
+      (card, ledger()[-1].get("checks")))
+upload.checks.has, upload.checks.run = _has, _run
+
 # 2. A run of the pipeline's own prompt: stored and playable, not listed, still deleted locally.
 b = bundle("20261219-100100-ollama-qwen4-35b-a3b-high", "Make a short game.\n\nYour assigned workspace is: /x")
 got = upload.publish(b, log=noop)

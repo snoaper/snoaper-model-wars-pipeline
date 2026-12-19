@@ -108,6 +108,17 @@ try:
 except ValueError:
     check("on/off must be true or false", True)
 
+# A round whose prompt changed on the site while its model was switched off comes back with the new prompt
+changing = TMP / "changing-round.md"
+changing.write_text(ROUNDS[0].read_text() + "\nOld wording.\n")
+later, _ = queue.add("flint-1.1:40b-a2b-nvfp4", str(changing), "high", engine="ollama", source="discovery: flint-1.1")
+models.switch("flint-1.1", False)
+changing.write_text(ROUNDS[0].read_text() + "\nNew wording on the site.\n")
+models.switch("flint-1.1", True)
+check("switched back on, a round whose prompt changed meanwhile runs the new prompt",
+      queue.get(later)["status"] == "queued" and queue.get(later)["prompt_text"].endswith("New wording on the site.\n"),
+      queue.get(later)["prompt_text"][-60:])
+
 check("discovery's job sources are read back to the model",
       models.discovery_key("discovery: flint-1.1 (first look)") == "flint-1.1"
       and models.discovery_key("discovery test: medgemma2") == "medgemma2" and models.discovery_key("by hand") is None)

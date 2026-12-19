@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- A stand-in build for tests/checks_test.py: a corrugated sheet, 7 V folds 12 mm deep (14 legs of 15 mm: the whole 210 mm). ?wrong claims twice the
+     load its beam calculation gives, as a weak build might. -->
+<html><body><span id="max-load"></span>
+<script>
+const wrong = location.search.includes("wrong"), T = 0.1;
+const pts = [[0, 0]];
+let x = 0;
+for (let i = 0; i < 7; i++) { x += 9; pts.push([x, 12]); x += 9; pts.push([x, 0]); }
+function load(p) {
+  let A = 0, Ay = 0; const segs = [];
+  for (let i = 1; i < p.length; i++) {
+    const [x1, y1] = p[i - 1], [x2, y2] = p[i], L = Math.hypot(x2 - x1, y2 - y1);
+    segs.push([L, (y1 + y2) / 2, y2 - y1]); A += T * L; Ay += T * L * (y1 + y2) / 2;
+  }
+  const yb = Ay / A;
+  let I = 0;
+  for (const [L, ym, dy] of segs) I += T * L * (ym - yb) ** 2 + T * L * dy * dy / 12 + L * T ** 3 * (1 - (dy / L) ** 2) / 12;
+  const c = Math.max(...p.map(([, y]) => Math.abs(y - yb))) + T / 2;
+  return 4 * 30 * I / (c * 200) / 9.81 * 1000;
+}
+const grams = load(pts) * (wrong ? 2 : 1);
+document.getElementById("max-load").textContent = Math.round(grams) + " g";
+window.modelWars = {design: () => ({section: pts, maxLoadGrams: grams})};
+</script></body></html>

@@ -41,17 +41,34 @@ def load_prompt(path):
     return meta, text.strip()
 
 
+def stage_inputs(meta, workspace):
+    """Copy the round's starter files (prompts.py fetched them from the site) into the workspace before the model
+    starts. Returns {name: sha256}, so the files the model made can be told apart from the ones it was given."""
+    from .prompts import INPUTS_DIR
+    names = [n.strip() for n in str(meta.get("inputs") or "").split(",") if n.strip()]
+    staged = {}
+    for n in names:
+        src = INPUTS_DIR / str(meta.get("round") or "") / n
+        if not src.is_file():
+            raise RunBlocked(f"the starter file {n} for this round is missing; ./mw prompts sync fetches it")
+        shutil.copyfile(src, Path(workspace) / n)
+        staged[n] = package.sha256_file(Path(workspace) / n)
+    return staged
+
+
 DELIVERY = ("Deliver the finished work so it can be put online as it is: a self-contained index.html at the top of "
             "your workspace, which opens, plays or shows the work, with its code and assets inline or in files beside "
             "it linked by relative paths. No build step, no external requests, no paid services.")
 
 
-def compose_prompt(task, workspace, isolation_block=True):
+def compose_prompt(task, workspace, isolation_block=True, inputs=()):
     """The text Codex is sent: the task as people see it, then the pipeline's own instructions (the isolation
     rules, where to work and how to deliver), which every model gets word for word and nobody needs to see."""
     block = config.ISOLATION_BLOCK.read_text().strip() if isolation_block else ""
     middle = f"{block}\n\n" if block else ""
-    return (f"{task}\n\n{middle}Your assigned workspace is: {workspace}\n\n{DELIVERY}\n\n"
+    staged = (f"The supplied starter files are already in your workspace: {', '.join(inputs)}. Build on them there.\n\n"
+              if inputs else "")
+    return (f"{task}\n\n{middle}Your assigned workspace is: {workspace}\n\n{staged}{DELIVERY}\n\n"
             "Begin now. When finished, report the paths of all files you created.\n")
 
 
@@ -148,7 +165,8 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         task = listing.task_of(task)
         # Only pipeline tests (such as the escape test) may leave out the isolation block.
         with_block = not (prompt_kind == "test" and str(prompt_meta.get("isolation_block", "true")).lower() == "false")
-        prompt_text = compose_prompt(task, os.path.realpath(workspace), isolation_block=with_block)
+        staged = stage_inputs(prompt_meta, workspace)
+        prompt_text = compose_prompt(task, os.path.realpath(workspace), isolation_block=with_block, inputs=list(staged))
         (bundle / "prompt.txt").write_text(prompt_text)
         prompt_sha = package.sha256_file(bundle / "prompt.txt")
         profile_path = sandbox.write_profile(run_dir)
@@ -224,8 +242,10 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
 
         stderr_text = (bundle / "codex-stderr.log").read_text()
         files = package.snapshot(workspace)
-        if status == "complete" and not files and prompt_kind != "test":
-            status, detail = "failed", no_build_reason(bundle / "final-message.txt")
+        made = [f for f in files if staged.get(f["path"]) is None or staged[f["path"]] != f.get("sha256")]
+        if status == "complete" and not made and prompt_kind != "test":
+            status, detail = "failed", (no_build_reason(bundle / "final-message.txt") if not staged
+                                        else "the model left the starter files as they were and made nothing")
         zip_info = package.make_zip(workspace, bundle / "source.zip", files) if files else None
         entry_file = package.entry_page([f["path"] for f in files])
 
@@ -234,7 +254,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             "status_detail": detail,
             "prompt": {"id": prompt_meta["id"], "kind": prompt_kind, "category": prompt_meta.get("category"),
                        "title": prompt_meta.get("title"), "internet_allowed": prompt_meta["internet"],
-                       "round": prompt_meta.get("round"),
+                       "round": prompt_meta.get("round"), "starter_files": staged,
                        "sent_as": "the task, then the pipeline's hidden instructions",
                        "task": task, "sha256": prompt_sha, "task_sha256": listing.task_sha(task),
                        "source_file": str(prompt_source or prompt_path)},

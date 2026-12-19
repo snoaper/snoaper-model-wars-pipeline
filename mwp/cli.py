@@ -303,7 +303,7 @@ def cmd_daily(a):
     try:
         got = prompts.sync(log=worker.stamp)
         worker.stamp(f"prompts synced from the site: {len(got['added'])} new, {len(got['changed'])} changed, "
-                     f"{got['same']} unchanged")
+                     f"{got['same']} unchanged" + (f", {len(got['failed'])} couldn't be fetched" if got.get("failed") else ""))
     except Exception as e:
         worker.stamp(f"couldn't sync prompts from the site ({e}); carrying on with the ones already here")
     from . import discover
@@ -382,7 +382,9 @@ def cmd_prompts(a):
             print(f"  {k}: prompts/site/{rid}.md")
     if got["gone"]:
         print("no longer on the site (kept): " + ", ".join(got["gone"]))
-    return 0
+    for why in got.get("failed") or []:
+        print(f"  NOT updated: {why}")
+    return 0 if not got.get("failed") else 1
 
 
 def cmd_discover(a):

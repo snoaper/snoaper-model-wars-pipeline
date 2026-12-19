@@ -8,3 +8,6 @@ __pycache__/
 # This Mac's own Worker settings (the public template is site-worker/wrangler.toml)
 site-worker/*.local.toml
 .wrangler/
+
+# starter files a round lists, downloaded by ./mw prompts sync
+prompts/site/inputs/
