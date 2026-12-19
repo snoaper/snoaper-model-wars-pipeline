@@ -67,12 +67,36 @@ changed. A missing picture never stops a listing: the card goes up without one, 
 test doesn't take the screenshot: its sandbox has no access to the screen, and access to the screen would let it
 see the desktop.
 
-## Your own site
+## Publishing your own results
 
-Anyone can publish their own results. The site end runs on your own Cloudflare account, and nothing of ours is needed.
-You need a domain on Cloudflare, and Node for `npx wrangler`.
+Publishing is optional: by default every result stays on your Mac. To publish, open **Settings**, then under
+**Where results go** pick one.
 
-1. In `site-worker/`, make the storage:
+**My own Cloudflare (free).** No website needed. Follow the four steps in the panel:
+
+1. **Install Node.** Cloudflare's setup tool, wrangler, runs on Node. The panel checks for it.
+2. **Sign in to Cloudflare.** Cloudflare's own sign-in page opens in your browser; approve it there.
+3. **Set up your results site.** The pipeline does the setup on your account:
+   - makes an R2 bucket and a D1 database, both called `model-wars-results`;
+   - deploys the Worker in standalone mode on your free workers.dev address;
+   - makes an upload token, which goes into your Keychain. The Worker gets only its fingerprint.
+
+   The Worker serves your results page, the catalog (snoaper.uk's rounds, with only your results) and every build.
+   Its settings file is `site-worker/wrangler.standalone.local.toml`, made for you and kept out of Git.
+4. **Test and turn on uploading.** Checks your site answers with the token, then turns uploading on.
+
+Each step can be pressed again: what already exists is reused. Two things only you can do, if Cloudflare asks:
+
+- **Turn on R2 in the Cloudflare dashboard.** The free plan is enough, but Cloudflare asks for a payment method.
+- **Pick your workers.dev address.** Open Workers & Pages in the dashboard once.
+
+The panel says when either is needed and links to the dashboard.
+
+**My own website.** This is for a site on your own domain, as snoaper.uk does: the Worker adds your results to your
+site's own catalog.
+
+1. Fill in every value marked "yours" in [site-worker/wrangler.toml](../site-worker/wrangler.toml).
+2. In `site-worker/`, make the storage:
 
    ```bash
    npx wrangler r2 bucket create model-wars-runs
@@ -86,24 +110,12 @@ You need a domain on Cloudflare, and Node for `npx wrangler`.
    npx wrangler d1 execute model-wars-runs --remote --file schema.sql
    ```
 
-2. Fill in every value marked "yours" in `site-worker/wrangler.toml`: your domain, your site's addresses and the
-   database id from step 1.
-3. In the pipeline's Settings, fill in the upload address (`https://<your domain>/api/model-wars/runs`), your site's
-   catalog and results page, and save.
-4. Still in Settings, under Upload token, press **Make a token**. Copy the fingerprint it shows into
-   `UPLOAD_TOKEN_SHA256` in `wrangler.toml`. The fingerprint isn't secret; the token stays in your Keychain.
-5. Deploy the Worker from `site-worker/`:
-
-   ```bash
-   npx wrangler deploy
-   ```
-
-6. Turn on **Send finished runs to my site** in Settings. The worker's next upload uses it. Your site's results page
-   needs to read the catalog at `/model-wars/catalog.json` in the same format as snoaper.uk's.
+3. In Settings, fill in the upload address, catalog and results page.
+4. Under Upload token, press **Make a token**. Copy its fingerprint into `UPLOAD_TOKEN_SHA256`.
+5. Deploy with `npx wrangler deploy`, then tick **Send finished runs to my site**.
 
 If macOS ever asks whether the pipeline may use the Keychain item, choose **Always Allow**, so the 06:00 run isn't
-stopped by the question. To replace the token, use **Replace** in Settings, then put the new fingerprint on the
-Worker and deploy again.
+stopped by the question.
 
 ## Requests
 
@@ -135,11 +147,14 @@ Only when all of these hold does the pipeline delete the local bundle, then writ
 
 ## Tests
 
-- `python3 tests/upload_test.py` runs the pipeline's upload against [tests/mock_site.py](../tests/mock_site.py), a stand-in for the Worker. It uses made-up bundles and covers 27 checks: listed, not listed, changed round prompt, card missing from the catalog, corrupt storage, wrong token, unsafe paths, unlisting and `set-token`.
-- `jsc -m tests/worker_test.mjs` runs the Worker's catalog rules and path checks in macOS's own JavaScript engine: 20 checks. `jsc` is at `/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc`.
+- `python3 tests/upload_test.py` runs the pipeline's upload against [tests/mock_site.py](../tests/mock_site.py), a stand-in for the Worker. It uses made-up bundles and covers 50 checks, including settings: listed, not listed, changed round prompt, card missing from the catalog, corrupt storage, wrong token, unsafe paths, unlisting and `set-token`.
+- `python3 tests/cloudflare_test.py` runs the four publishing steps against stand-ins for Cloudflare's tool and the Keychain: 24 checks, touching no Cloudflare account.
+- `jsc -m tests/worker_test.mjs` runs the Worker's catalog rules, path checks and standalone mode in macOS's own JavaScript engine: 29 checks. `jsc` is at `/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc`.
 
 ## Redeploying the Worker
 
 [site-worker/wrangler.toml](../site-worker/wrangler.toml) is a blank template. snoaper.uk's own settings are kept on
-our build Mac only, in `site-worker/wrangler.local.toml`, which Git ignores. Before any redeploy, check that
+our build Mac only, in `site-worker/wrangler.local.toml`, which Git ignores. Deploy with
+`npx wrangler deploy -c wrangler.local.toml`. The Worker's entry for wrangler is
+[site-worker/index.js](../site-worker/index.js), which exports only the request handler. Before any redeploy, check that
 `UPLOAD_TOKEN_SHA256` matches the fingerprint in Settings, or the redeploy switches uploads off.

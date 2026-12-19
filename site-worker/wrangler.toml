@@ -3,7 +3,7 @@
 # catalog. Fill in every value marked "yours", then deploy from this folder: npx wrangler deploy
 # The steps are in docs/UPLOAD.md ("Your own site").
 name = "model-wars-runs"
-main = "worker.js"
+main = "index.js"
 compatibility_date = "2026-11-01"
 workers_dev = true        # builds are played at https://model-wars-runs.<your workers.dev subdomain>.workers.dev
 preview_urls = false

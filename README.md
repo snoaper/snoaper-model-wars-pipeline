@@ -90,12 +90,20 @@ command, the queue and the dashboard are in [docs/USAGE.md](docs/USAGE.md).
 The dashboard app, **Snoaper Model Wars Pipeline** (build it with `./app/build.sh`), has a **Settings** button. Set
 everything there:
 
-- **Sign-ins.** These are the upload token for your site, and a Hugging Face token if you need to download models that
-  need a Hugging Face account. Tokens go straight into the macOS Keychain. They're never written to a file and never
-  shown again. For the upload token, the panel shows only its fingerprint, which goes on your site.
-- **Upload.** Uploading is off when you start, so your runs stay on your Mac. To publish your own results, connect
-  the site end to your own Cloudflare account ([docs/UPLOAD.md](docs/UPLOAD.md), "Your own site"). Then fill in
-  your site's addresses and turn uploading on.
+- **Where results go.** Publishing is optional. Pick one of three:
+  - **Keep results on this Mac.** This is the default: nothing is uploaded.
+  - **Publish to my own Cloudflare (free).** Follow four numbered steps in the panel, each with its own button:
+    1. Install Node.
+    2. Sign in to Cloudflare in your browser.
+    3. Set up your results site.
+    4. Test and turn on uploading.
+
+    Your results get their own page on a free workers.dev address, and there's nothing to copy or paste.
+  - **Publish to my own website.** This is for a site that already runs the pipeline's Worker, like snoaper.uk. See
+    [docs/UPLOAD.md](docs/UPLOAD.md).
+- **Sign-ins.** A Hugging Face token is optional; you only need it to download models that need a Hugging Face
+  account. Tokens, like the upload token, go straight into the macOS Keychain. They're never written to a file and
+  never shown again.
 - **Prompts, apps, schedule.** Where the round prompts come from (snoaper.uk's, so your results compare with ours),
   where Codex, exo and Ollama are installed, the daily start time and the model folder limit.
 
@@ -112,8 +120,8 @@ Settings are saved in `data/settings.json`, which stays on your Mac.
 | `app/` | the Mac app around the dashboard, and the screenshot tool for game cards (Swift) |
 | `prompts/site/` | each Model Wars round's prompt, copied from snoaper.uk by `./mw prompts sync` |
 | `isolation-block.txt` | the isolation rules added after every prompt |
-| `site-worker/` | the Cloudflare Worker that receives uploads and lists result cards, with a blank `wrangler.toml` to fill in for your own Cloudflare account |
-| `tests/` | tests for the upload and the Worker |
+| `site-worker/` | the Cloudflare Worker that receives uploads, lists result cards and, set up from Settings, serves your own results page |
+| `tests/` | tests for the upload, the publishing steps and the Worker |
 | `docs/` | the details: [USAGE.md](docs/USAGE.md) (every command and stage), [ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams), [UPLOAD.md](docs/UPLOAD.md) (how results reach the site) |
 
 `data/` holds this machine's runs, queue and ledger. It's made on first use and isn't in the repository.
@@ -122,6 +130,10 @@ Settings are saved in `data/settings.json`, which stays on your Mac.
 
 ```bash
 python3 tests/upload_test.py
+```
+
+```bash
+python3 tests/cloudflare_test.py
 ```
 
 ```bash

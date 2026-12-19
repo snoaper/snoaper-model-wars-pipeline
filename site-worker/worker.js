@@ -6,6 +6,10 @@
 //
 // On your own site, set SITE_ORIGIN (and the rest of wrangler.toml) to your own domain and Cloudflare account.
 //
+// Standalone (STANDALONE = "1", what the pipeline's Settings steps set up): no website of your own is needed. The
+// Worker's workers.dev address serves everything: the upload API, the catalog (the rounds from ROUNDS_FROM, with
+// only your own results), a results page at /, and each build at /<run>/.
+//
 // The site's own code and files are never changed. If anything goes wrong with the catalog, visitors get the site's
 // original catalog. This file has no template literals, so it can be deployed through the Cloudflare API as is.
 
@@ -15,7 +19,15 @@ let SITE = "https://snoaper.uk";   // the site's address: SITE_ORIGIN in wrangle
 const SECTIONS = { games: "Game", images: "Image", audio: "Audio", video: "Video", engineering: "Project" };
 let SITE_ORIGINS = ["https://snoaper.uk", "https://www.snoaper.uk"];
 
-function useSite(env) {
+let PLAY = "";   // standalone: builds play on the Worker's own address
+
+function useSite(env, url) {
+  if (env && env.STANDALONE === "1" && url) {
+    SITE = url.origin;
+    SITE_ORIGINS = [];   // links stay whole: builds and pages share this one address
+    PLAY = url.origin;
+    return;
+  }
   if (!env || !env.SITE_ORIGIN) return;
   const u = new URL(env.SITE_ORIGIN);
   const bare = u.host.replace(/^www\./, "");
@@ -43,8 +55,9 @@ class HttpError extends Error {
 
 export default {
   async fetch(request, env, ctx) {
-    useSite(env);
     const url = new URL(request.url);
+    useSite(env, url);
+    if (env.STANDALONE === "1") return standalone(request, env, url);
     if (url.hostname.endsWith(".workers.dev")) {
       return guard(function () { return play(request, env, url); });
     }
@@ -60,6 +73,41 @@ export default {
   },
 };
 
+function standalone(request, env, url) {
+  if (url.pathname === API || url.pathname.indexOf(API + "/") === 0) {
+    return guard(function () { return api(request, env, url); });
+  }
+  if (url.pathname === CATALOG) return guard(function () { return catalog(request, env); });
+  if (url.pathname === "/" || url.pathname === "/model-wars" || url.pathname === "/model-wars/") {
+    if (request.method !== "GET" && request.method !== "HEAD") return json(405, { error: "method not allowed" });
+    return page(RESULTS_PAGE, "text/html; charset=utf-8");
+  }
+  if (url.pathname === "/model-wars/page.js") return page(RESULTS_SCRIPT, "text/javascript; charset=utf-8");
+  return guard(function () { return play(request, env, url); });
+}
+
+function page(body, type) {
+  return new Response(body, { headers: {
+    "content-type": type, "cache-control": "no-cache", "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
+      "script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  } });
+}
+
+// Where the rounds come from: the site's own catalog, or in standalone mode the catalog named by ROUNDS_FROM
+// (snoaper.uk's by default), whose own results are dropped so the page shows only this Worker's.
+function baseCatalogUrl(env) {
+  if (env.STANDALONE === "1") return env.ROUNDS_FROM || "https://snoaper.uk/model-wars/catalog.json";
+  return env.PAGES_ORIGIN + CATALOG;
+}
+
+export function roundsOnly(data) {
+  for (const round of data.rounds || []) {
+    if (round && Array.isArray(round.results)) round.results = [];
+  }
+  return data;
+}
+
 async function guard(handler) {
   try {
     return await handler();
@@ -72,15 +120,21 @@ async function guard(handler) {
 // ---------- the catalog ----------
 
 async function catalog(request, env) {
-  if (request.method !== "GET" && request.method !== "HEAD") return fetch(request);
-  const original = await fetch(env.PAGES_ORIGIN + CATALOG, { headers: { "user-agent": "model-wars-runs" } });
-  if (!original.ok) return fetch(request);
-  const text = await original.text();
+  const alone = env.STANDALONE === "1";
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return alone ? json(405, { error: "method not allowed" }) : fetch(request);
+  }
+  const original = await fetch(baseCatalogUrl(env), { headers: { "user-agent": "model-wars-runs" } });
+  if (!original.ok) {
+    return alone ? json(502, { error: "couldn't read the rounds (" + original.status + ")" }) : fetch(request);
+  }
+  let text = await original.text();
+  if (alone) text = JSON.stringify(roundsOnly(JSON.parse(text)));
   let body = text;
   let note = "static";
   try {
     const data = JSON.parse(text);
-    const removed = removeSiteResults(data);
+    const removed = alone ? 0 : removeSiteResults(data);
     const rows = (await env.DB.prepare(
       "SELECT round_id, listing_json FROM runs WHERE published_at IS NOT NULL AND unpublished_at IS NULL " +
       "ORDER BY published_at, run_id").all()).results || [];
@@ -361,9 +415,10 @@ async function putListing(request, env, run, dryRun) {
     throw new HttpError(400, "the result's link must point at this run's build: " + playUrl);
   }
 
-  const original = await fetch(env.PAGES_ORIGIN + CATALOG, { headers: { "user-agent": "model-wars-runs" } });
+  const original = await fetch(baseCatalogUrl(env), { headers: { "user-agent": "model-wars-runs" } });
   if (!original.ok) throw new HttpError(502, "couldn't read the site's catalog (" + original.status + ")");
   const site = await original.json();
+  if (env.STANDALONE === "1") roundsOnly(site);
   const round = (site.rounds || []).find(function (r) { return r && r.id === listing.round; });
   if (!round) throw new HttpError(409, "the site has no round " + listing.round);
   const enc = new TextEncoder();
@@ -506,7 +561,7 @@ function wantedSha(request) {
 }
 
 function playBase(env) {
-  return String(env.PLAY_ORIGIN || "").replace(/\/+$/, "");
+  return String(env.PLAY_ORIGIN || PLAY || "").replace(/\/+$/, "");
 }
 
 async function sha256Hex(data) {
@@ -525,3 +580,9 @@ function json(status, value) {
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
 }
+
+// ---------- standalone results page ----------
+
+const RESULTS_PAGE = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Model Wars results</title>\n<style>\n*{box-sizing:border-box}\nbody{margin:0;font-family:Inter,system-ui,-apple-system,sans-serif;background:#0b0f17;color:#e5e7eb;overflow-wrap:break-word}\nmain{max-width:1400px;margin:0 auto;padding:28px 20px 60px}\nh1{font-size:32px;margin:0 0 6px}\n.lead{color:#9aa4b2;margin:0 0 28px;line-height:1.5}\n.lead a{color:#93c5fd}\n.round{display:grid;grid-template-columns:minmax(220px,320px) 1fr;gap:20px;padding:22px 0;border-top:1px solid #253043}\n@media (max-width:760px){.round{grid-template-columns:1fr}}\n.round h2{font-size:18px;margin:0 0 8px}\n.kind{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#4ade80}\n.prompt{font-size:14px;color:#cbd5e1;line-height:1.5;white-space:pre-wrap;max-height:220px;overflow:auto}\n.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;align-content:start}\n.card{background:#121826;border:1px solid #253043;border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0}\n.card img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;background:#1a2232}\n.card h3{font-size:16px;margin:0}\n.meta{font-size:13px;color:#9aa4b2;margin:0;line-height:1.5}\n.play{display:inline-block;text-align:center;padding:10px;border-radius:10px;background:#4ade80;color:#052e16;font-weight:700;text-decoration:none}\n.empty{color:#9aa4b2;font-size:14px}\n</style>\n</head>\n<body>\n<main>\n<h1>Model Wars results</h1>\n<p class=\"lead\">Local AI models given the same prompt, run and measured by the <a href=\"https://github.com/snoaper/snoaper-model-wars-pipeline\">Snoaper Model Wars Pipeline</a>. The rounds are <a href=\"https://snoaper.uk/model-wars/\">snoaper.uk's</a>, so these results can be compared with theirs.</p>\n<div id=\"rounds\"><p class=\"empty\">Loading\u2026</p></div>\n</main>\n<script src=\"/model-wars/page.js\"></script>\n</body>\n</html>\n";
+
+const RESULTS_SCRIPT = "\"use strict\";\n(function () {\n  function el(tag, cls, text) {\n    var e = document.createElement(tag);\n    if (cls) e.className = cls;\n    if (text != null) e.textContent = text;\n    return e;\n  }\n  function num(x) { return x == null ? \"\" : Number(x).toLocaleString(); }\n  function dur(s) { if (s == null) return \"\"; var m = Math.floor(s / 60), x = s % 60; return m + \"m \" + (x < 10 ? \"0\" : \"\") + x + \"s\"; }\n  function safe(u) { try { var x = new URL(u, location.href); return x.origin === location.origin ? x.href : \"\"; } catch (e) { return \"\"; } }\n  var box = document.getElementById(\"rounds\");\n  fetch(\"/model-wars/catalog.json\", { cache: \"no-store\" }).then(function (r) { return r.json(); }).then(function (data) {\n    box.textContent = \"\";\n    var rounds = (data.rounds || []).filter(function (r) { return r && (r.results || []).length; });\n    if (!rounds.length) { box.appendChild(el(\"p\", \"empty\", \"No results yet. They appear here once the pipeline uploads its first run.\")); return; }\n    rounds.forEach(function (r) {\n      var row = el(\"section\", \"round\");\n      var left = el(\"div\");\n      left.appendChild(el(\"div\", \"kind\", r.section || \"\"));\n      left.appendChild(el(\"h2\", null, r.title || r.id));\n      left.appendChild(el(\"div\", \"prompt\", r.prompt || \"\"));\n      row.appendChild(left);\n      var cards = el(\"div\", \"cards\");\n      (r.results || []).forEach(function (x) {\n        var c = el(\"article\", \"card\");\n        var shot = safe(x.thumbnail || \"\");\n        if (shot) { var img = el(\"img\"); img.alt = \"\"; img.loading = \"lazy\"; img.addEventListener(\"error\", function () { img.remove(); }); img.src = shot; c.appendChild(img); }\n        c.appendChild(el(\"h3\", null, x.model || \"\"));\n        c.appendChild(el(\"p\", \"meta\", [x.title, [x.harness, x.effort ? \"effort \" + x.effort : \"\"].filter(Boolean).join(\" \u00b7 \")].filter(Boolean).join(\" \u2014 \")));\n        c.appendChild(el(\"p\", \"meta\", [x.buildMachine, dur(x.seconds), x.tokens != null ? num(x.tokens) + \" tokens\" : \"\"].filter(Boolean).join(\" \u00b7 \")));\n        var href = safe(x.url || \"\");\n        if (href) { var a = el(\"a\", \"play\", \"Play\"); a.href = href; a.target = \"_blank\"; a.rel = \"noopener\"; c.appendChild(a); }\n        cards.appendChild(c);\n      });\n      row.appendChild(cards);\n      box.appendChild(row);\n    });\n  }).catch(function () { box.textContent = \"\"; box.appendChild(el(\"p\", \"empty\", \"Couldn't load the results.\")); });\n})();\n";

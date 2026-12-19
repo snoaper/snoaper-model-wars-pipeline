@@ -204,7 +204,7 @@ def save_settings(body):
     labels = {"machine": "Machine name", "prompts_from": "Prompts from", "upload_endpoint": "Upload address",
               "upload_catalog": "Site catalog", "site_page": "Results page", "codex": "Codex CLI",
               "exo_app": "exo app", "ollama_app": "Ollama app", "model_folder_limit_gb": "Model folder limit",
-              "daily_at": "Daily start time", "upload_on": "Upload"}
+              "daily_at": "Daily start time", "upload_on": "Upload", "publish": "Publishing"}
     unknown = [k for k in body if k not in labels]
     if unknown:
         return False, "can't change " + ", ".join(sorted(unknown))
@@ -213,6 +213,10 @@ def save_settings(body):
         if k == "upload_on":
             if not isinstance(v, bool):
                 return False, "Upload: on or off"
+            ch[k] = v
+        elif k == "publish":
+            if v not in ("off", "cloudflare", "site"):
+                return False, "Publishing: off, cloudflare or site"
             ch[k] = v
         elif k == "model_folder_limit_gb":
             try:
@@ -242,10 +246,19 @@ def save_settings(body):
                 if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v):
                     return False, "Daily start time: HH:MM, for example 06:00"
             ch[k] = v
-    after = dict(config.settings(), **ch)
+    before = config.settings()
+    if ch.get("publish") and ch["publish"] != before["publish"]:
+        # Changing where results go starts with uploading off: "cloudflare" turns it on in its own last step, and
+        # "site" with its own switch. Your own Cloudflare's addresses come back when you pick it again.
+        ch["upload_on"] = False if ch["publish"] != "site" else bool(ch.get("upload_on"))
+        url = before["cloudflare_url"]
+        if ch["publish"] == "cloudflare" and url:
+            from . import cloudflare
+            ch.update(upload_endpoint=url + cloudflare.API_PATH, upload_catalog=url + cloudflare.CATALOG_PATH,
+                      site_page=url + "/")
+    after = dict(before, **ch)
     if after["upload_on"] and not (after["upload_endpoint"] and after["upload_catalog"]):
         return False, "To turn uploading on, fill in the upload address and the site catalog"
-    before = config.settings()
     config.save_settings(ch)
     if ch.get("daily_at") and ch["daily_at"] != before["daily_at"] and schedule_info().get("installed"):
         from . import schedule
@@ -837,6 +850,14 @@ def act(path, body):
     if path == "/api/settings":
         ok, out = save_settings(body)
         return (200, out) if ok else (400, {"error": out})
+    if path == "/api/publish/step":
+        from . import cloudflare
+        ok, why = cloudflare.start(body.get("step"))
+        return (200, {"ok": True}) if ok else (409, {"error": why})
+    if path == "/api/publish/account":
+        from . import cloudflare
+        ok, why = cloudflare.pick_account(str(body.get("id") or ""))
+        return (200, cloudflare.status()) if ok else (400, {"error": why})
     m = re.fullmatch(r"/api/settings/(upload|hf)-token", path)
     if m:
         ok, out = token_action(m.group(1), body)
@@ -896,6 +917,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/settings":
             try:
                 return self._send(200, settings_view())
+            except Exception as e:
+                return self._send(500, {"error": f"{type(e).__name__}: {e}"})
+        if path == "/api/publish":
+            from . import cloudflare
+            try:
+                return self._send(200, cloudflare.status(fresh="fresh=1" in self.path))
             except Exception as e:
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
         return self._send(404, {"error": "not found"})

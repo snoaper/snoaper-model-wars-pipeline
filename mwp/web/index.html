@@ -233,6 +233,31 @@ dialog.sdlg::backdrop{background:rgba(8,12,20,.55)}
 .serr{color:var(--red);font-size:13px;font-weight:600}
 .serr:empty{display:none}
 .sfoot{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px}
+.pubopts{display:flex;flex-direction:column;gap:8px}
+.pubopt{display:flex;align-items:flex-start;gap:12px;padding:12px 14px;border:1px solid var(--border);border-radius:12px;cursor:pointer}
+.pubopt:has(input:checked){border-color:var(--accent);background:var(--tile)}
+.pubopt input{width:20px;height:20px;margin:1px 0 0;flex:none;accent-color:var(--accent)}
+.pubopt input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.pubopt span{display:flex;flex-direction:column;gap:3px;font-size:14px;font-weight:600}
+.psteps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:0}
+.pstep{display:grid;grid-template-columns:34px 1fr;gap:12px;padding:14px 0;border-top:1px solid var(--line)}
+.pstep:first-child{border-top:0;padding-top:4px}
+.pnum{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:14px;background:var(--chip);color:var(--text2)}
+.pstep.done .pnum{background:var(--green-bg);color:var(--green-fg)}
+.pstep.now .pnum{background:var(--accent);color:#fff}
+.pbody{display:flex;flex-direction:column;gap:6px;min-width:0}
+.pbody strong{font-size:15px}
+.pbody .sbtns{margin-top:4px}
+.pstep.later .pbody strong{color:var(--muted)}
+.pwork{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--text2)}
+.pwork i{width:8px;height:8px;border-radius:50%;background:var(--blue);animation:mwpulse 1.2s infinite}
+.pbody select{min-height:40px;padding:0 10px;border-radius:10px;border:1px solid var(--border);background:var(--tile);color:var(--text);font:500 14px Inter,system-ui,sans-serif;max-width:100%}
+.pbody a{font-weight:600;word-break:break-all}
+.pbody a.ctl,.pbody a.btnlink{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;word-break:normal}
+.pbody a.btnlink{min-height:36px;padding:0 14px;border-radius:10px;border:1px solid var(--border);color:var(--text)}
+#pub-more{display:flex;flex-direction:column;gap:12px}
+#pub-more:empty{display:none}
+#set-publish{display:flex;flex-direction:column;gap:14px}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);max-width:640px;padding:12px 18px;border-radius:12px;background:var(--text);color:var(--panel);font-size:14px;font-weight:600;box-shadow:0 6px 24px rgba(0,0,0,.25)}
 #toast:empty{display:none}
 </style>
@@ -731,7 +756,7 @@ function render() {
 
 // ---------- Settings ----------
 // Saved on this Mac in data/settings.json. Tokens go straight into the Keychain: the page never gets one back.
-let SET = null, setMode = {up: null, hf: null}, newFingerprint = null;
+let SET = null, PUB = null, pubTimer = null, setMode = {up: null, hf: null}, newFingerprint = null;
 const FIELDS = ["machine", "prompts_from", "upload_endpoint", "upload_catalog", "site_page", "codex", "exo_app", "ollama_app", "model_folder_limit_gb", "daily_at"];
 
 async function openSettings() {
@@ -744,8 +769,9 @@ async function openSettings() {
   const d = $("settings");
   d.innerHTML = settingsForm();
   d.showModal();
-  const first = d.querySelector("#sf-upload_on");
+  const first = d.querySelector('input[name="publish"]:checked');
   if (first) first.focus();
+  if (SET.settings.publish === "cloudflare") loadPub(false);
 }
 
 function sfield(k, label, hint, type, extra) {
@@ -755,8 +781,8 @@ function sfield(k, label, hint, type, extra) {
     ${hint ? `<small>${hint}</small>` : ""}</label>`;
 }
 
-function signins() {
-  const u = SET.upload_token, h = SET.hf_token, addr = SET.settings.upload_endpoint;
+function uploadToken() {
+  const u = SET.upload_token, addr = SET.settings.upload_endpoint;
   const fpShort = u.fingerprint ? u.fingerprint.slice(0, 8) + "…" + u.fingerprint.slice(-8) : "";
   let up = `<div class="srow"><div><strong>Upload token</strong>
       <span class="note">Lets the pipeline send finished runs to your site. ${addr ? "For " + esc(u.for) + "." : "Fill in the upload address below and save first."}</span>
@@ -777,6 +803,11 @@ function signins() {
   if (fp) up += `<div class="fpbox"><span class="small">${newFingerprint ? "Saved. " : ""}Put this fingerprint on your site's Worker as <span class="mono">UPLOAD_TOKEN_SHA256</span> (docs/UPLOAD.md). It's only a fingerprint: the token stays in the Keychain.</span>
       <span class="mono">${esc(fp)}</span><div class="sbtns"><button type="button" class="plain" data-sact="up-copy" data-fp="${esc(fp)}">${ICON.copy}Copy fingerprint</button></div></div>`;
   up += `</div>`;
+  return up;
+}
+
+function signins() {
+  const h = SET.hf_token;
   let hf = `<div class="srow"><div><strong>Hugging Face token <span class="muted" style="font-weight:500">(optional)</span></strong>
       <span class="note">Only for models that need a Hugging Face account to download. exo gets it when the pipeline starts exo.</span>
       <span class="small">${h.set ? `<span class="chip c-green">Set</span>${h.set_at ? " · " + esc(h.set_at.slice(0, 10)) : ""}` : `<span class="chip c-grey">Not set</span>`}</span></div>
@@ -784,7 +815,93 @@ function signins() {
   if (setMode.hf === "own") hf += `<div class="stok"><label class="sr" for="tok-hf">Hugging Face token</label><input id="tok-hf" type="password" autocomplete="off" spellcheck="false" placeholder="hf_…">
       <button type="button" class="plain" data-sact="hf-save">Save token</button><button type="button" class="plain" data-sact="hf-cancel">Cancel</button></div>`;
   hf += `</div>`;
-  return up + hf;
+  return hf;
+}
+
+// ---------- Publishing: where results go ----------
+
+function publishing() {
+  const mode = SET.settings.publish || "off";
+  const opt = (v, title, note) => `<label class="pubopt"><input type="radio" name="publish" value="${v}" ${mode === v ? "checked" : ""}>
+    <span>${title}<small class="note">${note}</small></span></label>`;
+  return `<div class="pubopts" role="radiogroup" aria-labelledby="pub-h">
+      ${opt("off", "Keep results on this Mac", "Nothing is uploaded. Every run, its record and its game stay on this Mac.")}
+      ${opt("cloudflare", "Publish to my own Cloudflare (free)", "Your own results page, on a free Cloudflare address. Four steps, below.")}
+      ${opt("site", "Publish to my own website", "For a website that already runs the pipeline's Worker, like snoaper.uk.")}
+    </div>
+    <div id="pub-more">${pubMore()}</div>`;
+}
+
+function pubMore() {
+  const mode = SET.settings.publish || "off", st = SET.settings;
+  if (mode === "site") return `<label class="scheck" for="sf-upload_on"><input id="sf-upload_on" type="checkbox" ${st.upload_on ? "checked" : ""}>Send finished runs to my site</label>
+      ${sfield("upload_endpoint", "Upload address", "Your Worker's upload API, for example https://example.com/api/model-wars/runs", "url")}
+      ${sfield("upload_catalog", "Site catalog", "Your site's live catalog, read back to check a listed card shows", "url")}
+      ${sfield("site_page", "Results page", "Linked from the top of the dashboard", "url")}
+      <div id="set-uptoken">${uploadToken()}</div>
+      <span class="note">Setting up the Worker on your website: docs/UPLOAD.md.</span>`;
+  if (mode === "cloudflare") return `<ol class="psteps" id="pub-steps" aria-live="polite">${pubSteps()}</ol>`;
+  return "";
+}
+
+function pubSteps() {
+  const P = PUB, job = P ? P.job : null, running = job && job.running;
+  const states = P ? [P.node.ok, P.signin.ok, P.site.ok, P.live.ok] : [false, false, false, false];
+  const nowAt = states.indexOf(false);
+  const cls = (i) => states[i] ? "done" : (i === nowAt ? "now" : "later");
+  const work = (step) => running && job.step === step ? `<span class="pwork"><i></i>${esc(job.message || "Working…")}</span>` : "";
+  const fail = (step) => job && !job.running && job.error && job.step === step ? `<p class="serr" role="alert">${esc(job.error)}</p>${/Cloudflare dashboard/.test(job.error) ? `<div class="sbtns"><a class="plain btnlink" href="https://dash.cloudflare.com/" target="_blank" rel="noopener">Open the Cloudflare dashboard<span class="sr"> (opens in your browser)</span></a></div>` : ""}` : "";
+  const btn = (step, label, i, extra) => `<button type="button" class="${i === nowAt ? "ctl go" : "plain"}" data-sact="pub-${step}" ${running || !P || i > nowAt && nowAt >= 0 ? "disabled" : ""} ${extra || ""}>${label}</button>`;
+  if (!P) return `<li class="pstep now"><span class="pnum">…</span><div class="pbody"><span class="pwork"><i></i>Checking what's already set up…</span></div></li>`;
+  const accounts = P.signin.accounts || [];
+  const pick = P.signin.signed_in && accounts.length > 1
+    ? `<label class="sf" for="pub-acct"><span>Which Cloudflare account?</span><select id="pub-acct">${P.signin.account_id ? "" : `<option value="">Choose…</option>`}${accounts.map((a) => `<option value="${esc(a.id)}" ${a.id === P.signin.account_id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label>` : "";
+  const acctName = (accounts.find((a) => a.id === P.signin.account_id) || {}).name;
+  return `
+    <li class="pstep ${cls(0)}"><span class="pnum">${states[0] ? "✓" : 1}</span><div class="pbody">
+      <strong>Install Node</strong>
+      <span class="note">Cloudflare's setup tool runs on Node.</span>
+      ${P.node.ok ? `<span class="small"><span class="chip c-green">Found</span> Node ${esc(P.node.version)}</span>`
+        : `<span class="small"><span class="chip c-amber">${esc(P.node.why)}</span></span>
+           <span class="note">Install the LTS version from nodejs.org, then press Check again.</span>
+           <div class="sbtns"><a class="ctl go" href="https://nodejs.org/en/download" target="_blank" rel="noopener">Get Node<span class="sr"> (opens nodejs.org)</span></a><button type="button" class="plain" data-sact="pub-check">Check again</button></div>`}
+    </div></li>
+    <li class="pstep ${cls(1)}"><span class="pnum">${states[1] ? "✓" : 2}</span><div class="pbody">
+      <strong>Sign in to Cloudflare</strong>
+      ${P.signin.signed_in ? `<span class="small"><span class="chip c-green">Signed in</span>${acctName ? " · " + esc(acctName) : ""}</span>${pick}`
+        : `<span class="note">Opens Cloudflare's sign-in page in your browser. Approve it there, then come back. No account? That page lets you make one, free.</span>
+           <div class="sbtns">${btn("signin", "Sign in to Cloudflare", 1)}</div>`}
+      ${work("signin")}${fail("signin")}
+    </div></li>
+    <li class="pstep ${cls(2)}"><span class="pnum">${states[2] ? "✓" : 3}</span><div class="pbody">
+      <strong>Set up your results site</strong>
+      ${P.site.ok ? `<span class="small"><span class="chip c-green">Ready</span> <a href="${esc(P.site.url)}/" target="_blank" rel="noopener">${esc(P.site.url.replace(/^https:\/\//, ""))}<span class="sr"> (opens in a new tab)</span></a></span>`
+        : `<span class="note">Makes the storage and your results page on your Cloudflare account, and an upload token for this Mac (kept in the Keychain). The first time, Cloudflare's tool downloads itself: about 280 MB.</span>
+           <div class="sbtns">${btn("setup", "Set up", 2)}</div>`}
+      ${work("setup")}${fail("setup")}
+    </div></li>
+    <li class="pstep ${cls(3)}"><span class="pnum">${states[3] ? "✓" : 4}</span><div class="pbody">
+      <strong>Test and turn on uploading</strong>
+      ${P.live.ok ? `<span class="small"><span class="chip c-green">Uploading is on</span> Finished runs go to your results page.</span>
+           <div class="sbtns"><button type="button" class="plain" data-sact="pub-off">Turn uploading off</button></div>`
+        : `<span class="note">Checks your site answers, then turns uploading on.</span>
+           <div class="sbtns">${btn("test", "Test and turn on", 3)}</div>`}
+      ${work("test")}${fail("test")}
+    </div></li>`;
+}
+
+function redrawPub() { const el = $("pub-steps"); if (el) el.innerHTML = pubSteps(); }
+
+async function loadPub(fresh) {
+  try {
+    const r = await fetch("/api/publish" + (fresh ? "?fresh=1" : ""), {cache: "no-store"});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    PUB = await r.json();
+  } catch (e) { PUB = null; const el = $("pub-steps"); if (el) el.innerHTML = `<li class="pstep now"><span class="pnum">!</span><div class="pbody"><p class="serr">Couldn't check the steps: ${esc(e.message)}</p></div></li>`; return; }
+  redrawPub();
+  clearTimeout(pubTimer);
+  if (PUB.job.running && $("settings").open) pubTimer = setTimeout(() => loadPub(false), 1500);
+  else poll();   // a finished step can change the header's upload status
 }
 
 function settingsForm() {
@@ -792,15 +909,8 @@ function settingsForm() {
   return `<form id="set-form" novalidate>
     <div class="shead"><div><h2 id="set-h">Settings</h2><p class="small">Saved on this Mac only. Tokens go into the macOS Keychain and are never shown again.</p></div>
       <button type="button" class="qb" data-sact="close" aria-label="Close settings"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <fieldset><legend id="pub-h">Where results go <span class="muted" style="font-weight:500">(publishing is optional)</span></legend><div id="set-publish">${publishing()}</div></fieldset>
     <fieldset><legend>Sign-ins</legend><div id="set-signins">${signins()}</div></fieldset>
-    <fieldset><legend>Upload</legend>
-      <label class="scheck" for="sf-upload_on"><input id="sf-upload_on" type="checkbox" ${st.upload_on ? "checked" : ""}>Send finished runs to my site</label>
-      <span class="note">Off: runs stay on this Mac in data/. To publish your own results, set up the site end first (docs/UPLOAD.md), on your own Cloudflare account.</span>
-      ${sfield("upload_endpoint", "Upload address", "Your Worker's upload API, for example https://example.com/api/model-wars/runs", "url")}
-      ${sfield("upload_catalog", "Site catalog", "Your site's live catalog, read back to check a listed card shows", "url")}
-      ${sfield("site_page", "Results page", "Linked from the top of the dashboard", "url")}
-      ${sfield("machine", "Machine name", "How this machine is named on cards and in records")}
-    </fieldset>
     <fieldset><legend>Prompts</legend>
       ${sfield("prompts_from", "Prompts from", "The catalog the round prompts are copied from. Keep snoaper.uk's to compare your results with ours.", "url")}
     </fieldset>
@@ -809,7 +919,8 @@ function settingsForm() {
       ${sfield("exo_app", "exo", "The EXO app")}
       ${sfield("ollama_app", "Ollama", "The Ollama app")}</div>
     </fieldset>
-    <fieldset><legend>Schedule and storage</legend><div class="sgrid">
+    <fieldset><legend>This Mac</legend><div class="sgrid">
+      ${sfield("machine", "Machine name", "How this Mac is named on cards and in records")}
       ${sfield("daily_at", "Daily start time", "When the pipeline starts by itself", "time")}
       ${sfield("model_folder_limit_gb", "Model folder limit (GB)", "How much space downloaded models may take", "number", 'min="10" step="1" inputmode="numeric"')}</div>
     </fieldset>
@@ -818,7 +929,10 @@ function settingsForm() {
   </form>`;
 }
 
-function redrawSignins() { const el = $("set-signins"); if (el) el.innerHTML = signins(); }
+function redrawSignins() {
+  const el = $("set-signins"); if (el) el.innerHTML = signins();
+  const up = $("set-uptoken"); if (up) up.innerHTML = uploadToken();
+}
 
 async function saveSettings() {
   const st = SET.settings, ch = {};
@@ -829,8 +943,8 @@ async function saveSettings() {
     if (k === "model_folder_limit_gb") { if (v === "") continue; v = Number(v); }
     if (String(v) !== String(st[k] == null ? "" : st[k])) ch[k] = v;
   }
-  const on = $("sf-upload_on").checked;
-  if (on !== !!st.upload_on) ch.upload_on = on;
+  const box = $("sf-upload_on");
+  if (box && box.checked !== !!st.upload_on) ch.upload_on = box.checked;
   if (!Object.keys(ch).length) { $("settings").close(); return; }
   try {
     SET = await post("/api/settings", ch);
@@ -841,6 +955,24 @@ async function saveSettings() {
 }
 
 $("settings").addEventListener("submit", (ev) => { ev.preventDefault(); saveSettings(); });
+$("settings").addEventListener("change", async (ev) => {
+  const t = ev.target, err = $("set-err");
+  if (t.name === "publish") {
+    if (err) err.textContent = "";
+    try {
+      SET = await post("/api/settings", {publish: t.value});
+      PUB = null; setMode.up = null; newFingerprint = null;
+      $("pub-more").innerHTML = pubMore();
+      if (t.value === "cloudflare") loadPub(false);
+      toast({off: "Results stay on this Mac", cloudflare: "Follow the steps to publish to your Cloudflare", site: "Fill in your website's addresses, then save"}[t.value]);
+      poll();
+    } catch (e) { if (err) err.textContent = e.message; }
+  }
+  if (t.id === "pub-acct" && t.value) {
+    try { PUB = await post("/api/publish/account", {id: t.value}); redrawPub(); }
+    catch (e) { if (err) err.textContent = e.message; }
+  }
+});
 $("settings").addEventListener("keydown", (ev) => {   // Enter in a token box saves that token, not the whole form
   if (ev.key !== "Enter" || !ev.target.matches("#tok-up, #tok-hf")) return;
   ev.preventDefault();
@@ -858,6 +990,20 @@ $("settings").addEventListener("click", async (ev) => {
   if (a === "up-replace") { setMode.up = "replace"; redrawSignins(); return; }
   if (a === "up-show") { setMode.up = setMode.up === "show" ? null : "show"; newFingerprint = null; redrawSignins(); return; }
   if (a === "up-copy") { await copyText(b.dataset.fp); toast("Fingerprint copied"); return; }
+  if (a === "pub-check") { PUB = null; redrawPub(); loadPub(true); return; }
+  if (a === "pub-signin" || a === "pub-setup" || a === "pub-test") {
+    try {
+      await post("/api/publish/step", {step: a.slice(4)});
+      if (PUB) { PUB.job = {step: a.slice(4), running: true, message: "Starting…", error: null}; redrawPub(); }
+      loadPub(false);
+    } catch (e) { if (err) err.textContent = e.message; }
+    return;
+  }
+  if (a === "pub-off") {
+    try { SET = await post("/api/settings", {upload_on: false}); toast("Uploading is off"); loadPub(false); poll(); }
+    catch (e) { if (err) err.textContent = e.message; }
+    return;
+  }
   b.setAttribute("aria-busy", "true");
   try {
     if (a === "up-make" || a === "up-make-yes") {
@@ -875,7 +1021,7 @@ $("settings").addEventListener("click", async (ev) => {
   } catch (e) { if (err) err.textContent = e.message; }
   finally { b.removeAttribute("aria-busy"); }
 });
-$("settings").addEventListener("close", () => { const i = document.querySelectorAll("#settings input[type=password]"); i.forEach((x) => { x.value = ""; }); setMode = {up: null, hf: null}; newFingerprint = null; const g = document.querySelector('[data-act="settings"]'); if (g) g.focus(); });
+$("settings").addEventListener("close", () => { clearTimeout(pubTimer); const i = document.querySelectorAll("#settings input[type=password]"); i.forEach((x) => { x.value = ""; }); setMode = {up: null, hf: null}; newFingerprint = null; const g = document.querySelector('[data-act="settings"]'); if (g) g.focus(); });
 
 let pollTimer = null, polling = false;
 async function poll() {

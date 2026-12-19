@@ -90,6 +90,8 @@ The sandbox is built from macOS's own sandboxing, so it needs no downloads. Befo
 | Quiet check | [mwp/quiet.py](../mwp/quiet.py) |
 | Worker, lock, recovery | [mwp/worker.py](../mwp/worker.py) |
 | Upload | [mwp/upload.py](../mwp/upload.py) |
+| Publishing to your own Cloudflare (the four Settings steps) | [mwp/cloudflare.py](../mwp/cloudflare.py) |
+| Settings, sign-ins | [mwp/config.py](../mwp/config.py), [mwp/keychain.py](../mwp/keychain.py) |
 | Result cards | [mwp/listing.py](../mwp/listing.py) |
 | Game screenshots for cards | [mwp/screenshot.py](../mwp/screenshot.py), [app/snap.swift](../app/snap.swift) |
 | Prompt sync from the site | [mwp/prompts.py](../mwp/prompts.py) |

@@ -12,7 +12,7 @@ if (typeof URL === "undefined") {
   };
 }
 import { merge, validateCatalog, cleanResult, resultLink, validId, segments, validRunId, validBuildPath,
-         normalisePrompt, taskOf, BOUNDARY_START, contentType, hex } from "../site-worker/worker.js";
+         normalisePrompt, taskOf, BOUNDARY_START, contentType, hex, roundsOnly } from "../site-worker/worker.js";
 
 let passed = 0, failed = 0;
 function check(name, fn) {
@@ -74,6 +74,24 @@ check("every round with the paragraph keeps a task", () => site.rounds.every(fun
   const t = taskOf(r.prompt);
   return t.length > 20 && t.indexOf(BOUNDARY_START) < 0;
 }));
+
+// Standalone mode (your own Cloudflare, no website): the rounds come from snoaper.uk's catalog, without its results.
+check("standalone keeps every round but none of the site's results", () => {
+  const d = roundsOnly(fresh());
+  return d.rounds.length === site.rounds.length && d.rounds.every(function (r) { return !r.results || r.results.length === 0; });
+});
+check("standalone rounds still pass the site's rules", () => validateCatalog(roundsOnly(fresh())));
+check("a card can be added to a standalone round", () => {
+  const m = merge(roundsOnly(fresh()), [{ round: "one-prompt-youtube-games", result: cleanResult(card) }]);
+  validateCatalog(m.catalog);
+  return m.added === 1;
+});
+const src = read("site-worker/worker.js");
+check("the results page builds its cards without innerHTML", () => src.indexOf("innerHTML") < 0);
+check("the entry file exports only the handler", () => {
+  const entry = read("site-worker/index.js");
+  return /export default worker;/.test(entry) && (entry.match(/export /g) || []).length === 1;
+});
 
 print("\n" + passed + " passed, " + failed + " failed");
 if (failed) throw new Error("tests failed");

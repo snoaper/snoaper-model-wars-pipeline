@@ -7,3 +7,4 @@ __pycache__/
 .DS_Store
 # This Mac's own Worker settings (the public template is site-worker/wrangler.toml)
 site-worker/*.local.toml
+.wrangler/

@@ -24,13 +24,17 @@ SETTINGS_FILE = DATA / "settings.json"
 DEFAULT_SETTINGS = {
     "machine": "MAC-01",                    # this machine's name on result cards and in records
     "prompts_from": "https://snoaper.uk/model-wars/catalog.json",
+    "publish": "off",                       # off (runs stay on this Mac), cloudflare (your own, set up in
+                                            # Settings) or site (your own website's Worker, addresses below)
     "upload_on": False,
     "upload_endpoint": "",                  # e.g. https://example.com/api/model-wars/runs (the site's Worker)
     "upload_catalog": "",                   # the site's live catalog, to check a listed card shows
     "site_page": "",                        # the results page, linked from the dashboard
     "upload_token_sha256": "",              # the fingerprint of the upload token in the Keychain (never the token)
     "upload_token_set_at": "",
-    "hf_token_set_at": "",                  # when a Hugging Face token was put in the Keychain, if one was
+    "hf_token_set_at": "",
+    "cloudflare_account_id": "",            # publish = cloudflare: the account the results site is on
+    "cloudflare_url": "",                   # ...and its workers.dev address                  # when a Hugging Face token was put in the Keychain, if one was
     "codex": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
     "exo_app": "/Applications/EXO.app",
     "ollama_app": "/Applications/Ollama.app",
@@ -53,6 +57,8 @@ def settings():
         saved = None
     if isinstance(saved, dict):
         s.update({k: v for k, v in saved.items() if k in DEFAULT_SETTINGS})
+        if "publish" not in saved and saved.get("upload_endpoint"):
+            s["publish"] = "site"   # set up before the Publishing choice existed
     return s
 
 

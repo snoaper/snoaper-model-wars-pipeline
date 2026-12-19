@@ -43,7 +43,7 @@ def check(name, ok, detail=""):
 
 # 0. Settings: someone who has just downloaded the pipeline gets uploading off, and nothing set up.
 check("a new install has uploading off", config.settings()["upload_on"] is False
-      and upload.configured() == (False, "uploading is off (dashboard Settings)"))
+      and upload.configured() == (False, "uploading is off (dashboard Settings > Publishing)") and config.settings()["publish"] == "off")
 check("a new install takes its prompts from snoaper.uk", config.settings()["prompts_from"].startswith("https://snoaper.uk/"))
 config.save_settings({"machine": "TEST-01", "not_a_setting": 1, "upload_token_sha256": "abc"})
 _saved = json.loads(config.SETTINGS_FILE.read_text())

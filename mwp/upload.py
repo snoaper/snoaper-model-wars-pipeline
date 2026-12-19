@@ -44,7 +44,7 @@ def settings():
     """The upload settings now: {"on", "endpoint" (empty when uploading is off), "catalog_url", "keychain_service",
     "keychain_account"}. The token's Keychain account is the upload address's host, so a new site needs its own."""
     st = config.settings()
-    on = bool(st["upload_on"])
+    on = bool(st["upload_on"]) and st["publish"] != "off"
     endpoint, catalog = st["upload_endpoint"].strip(), st["upload_catalog"].strip()
     if os.environ.get("MWP_UPLOAD_ENDPOINT"):
         on, endpoint = True, os.environ["MWP_UPLOAD_ENDPOINT"]
@@ -59,7 +59,7 @@ def configured():
     """(True, None) when uploading is on with an address and a token, else (False, what's missing)."""
     s = settings()
     if not s["on"]:
-        return False, "uploading is off (dashboard Settings)"
+        return False, "uploading is off (dashboard Settings > Publishing)"
     if not s["endpoint"]:
         return False, "no upload address set (dashboard Settings)"
     if not s["catalog_url"]:
