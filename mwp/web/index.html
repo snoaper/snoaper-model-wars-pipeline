@@ -250,6 +250,14 @@ dialog.sdlg::backdrop{background:rgba(8,12,20,.55)}
 .mtoggle .mstate{margin-left:auto;font-size:12.5px;font-weight:600;color:var(--text2)}
 .mrow .small{padding-left:56px}
 .mrow.isoff .mname{color:var(--text2)}
+.mtoggle .mkind{flex:none;min-width:74px;text-align:center}
+.mtoggle.mnot{cursor:default}
+.mtoggle.mnot::before{content:"";flex:none;width:44px}   /* where the switch sits on other rows, so the types line up */
+.mtoggle.mnot .mname{color:var(--text2)}
+.mfilt{display:flex;flex-wrap:wrap;gap:8px}
+.mfilt button{font:inherit;font-size:13px;font-weight:600;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--text);cursor:pointer;min-height:32px}
+.mfilt button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.mfilt button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 input[role=switch]{appearance:none;-webkit-appearance:none;width:44px;height:26px;margin:0;flex:none;position:relative;border-radius:13px;border:1px solid var(--border);background:var(--chip);cursor:pointer;transition:background .15s}
 input[role=switch]::after{content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:left .15s}
 input[role=switch]:checked{background:var(--accent);border-color:var(--accent)}
@@ -619,7 +627,7 @@ function ago(day) {
 const DISC_CHIP = {queued: ["Queued", "c-green"], testing: ["Testing", "c-blue"], waiting: ["Waiting", "c-amber"], skipped: ["Skipped", "c-grey"], failed: ["Failed", "c-red"]};
 function discovery() {
   const D = S.discovery || {};
-  const head = `<div class="ph"><h2 id="nm-h">New models</h2><span class="aside" style="font-size:12.5px">Ollama's library, last ${D.days || 30} days · ${D.per_day || 2} tested a day</span></div>`;
+  const head = `<div class="ph"><h2 id="nm-h">New models</h2><span class="aside" style="font-size:12.5px">Ollama's library, last ${D.days || 183} days · ${D.per_day || 2} tested a day</span></div>`;
   if (D.error) return head + `<p class="empty">Couldn't read what discovery found: ${esc(D.error)}</p>`;
   const rows = (D.models || []).map((m) => {
     const [label, tone] = DISC_CHIP[m.status] || [m.status, "c-grey"];
@@ -826,25 +834,51 @@ async function openModels() {
 }
 
 const MOD_STATUS = {waiting: "Waiting", skipped: "Skipped", failed: "Failed", testing: "Testing"};
+// Each model's type, with what the label means; the order is the filter buttons' order.
+const MOD_KINDS = {LLM: ["c-blue", "writes text and code"], Video: ["c-red", "makes video"], Audio: ["c-amber", "makes speech or sound"],
+  Image: ["c-green", "makes pictures"], Decision: ["c-grey", "scores and picks answers"], Embedding: ["c-grey", "turns text into numbers for search"]};
+let MODF = "all";
+const listJoin = (a) => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
 
 function modelRow(m, i) {
-  const id = "msw-" + i;
+  const id = "msw-" + i, k = m.kind || {type: "LLM", rounds: true}, kc = (MOD_KINDS[k.type] || ["c-grey"])[0];
+  const badge = `<span class="chip ${kc} mkind" title="${esc(k.type + ": " + ((MOD_KINDS[k.type] || [])[1] || ""))}">${esc(k.type)}</span>`;
+  const what = k.type === "LLM" ? (k.reads && k.reads.length > 1 ? "Understands " + listJoin(k.reads) : "")
+    : "Makes " + (k.makes || "") + ", so it can't do rounds";
+  if (!k.rounds) {   // not an LLM: never worked on, so it has no switch
+    const meta = [m.released ? "Out " + ago(m.released) : "", what].filter(Boolean).join(" · ");
+    return `<li class="mrow"><div class="mtoggle mnot">${badge}<span class="mname">${esc(m.name)}</span><span class="mstate">Can't do rounds</span></div>
+      <span class="small">${esc(meta)}</span></li>`;
+  }
   const rounds = [m.running ? m.running + " running" : "", m.waiting ? m.waiting + " waiting" : "",
     m.done ? m.done + " done" : "", m.failed ? m.failed + " failed" : ""].filter(Boolean).join(" · ") || "no rounds yet";
-  const meta = [m.released ? "Out " + ago(m.released) : "", ENGINE[m.engine] || m.engine || "", m.found ? "found by discovery" : "queued by hand"].filter(Boolean).join(" · ");
+  const meta = [m.released ? "Out " + ago(m.released) : "", what, ENGINE[m.engine] || m.engine || "", m.found ? "found by discovery" : "queued by hand"].filter(Boolean).join(" · ");
   const st = MOD_STATUS[m.status] ? `${MOD_STATUS[m.status]}: ${m.detail || ""}` : "";
   return `<li class="mrow${m.on ? "" : " isoff"}">
-    <label class="mtoggle" for="${id}"><input id="${id}" type="checkbox" role="switch" data-mkey="${esc(m.key)}" data-mname="${esc(m.name)}" ${m.on ? "checked" : ""} aria-describedby="${id}-d"><span class="mname">${esc(m.name)}</span><span class="mstate" aria-hidden="true">${m.on ? "On" : "Off"}</span></label>
+    <label class="mtoggle" for="${id}"><input id="${id}" type="checkbox" role="switch" data-mkey="${esc(m.key)}" data-mname="${esc(m.name)}" ${m.on ? "checked" : ""} aria-describedby="${id}-d">${badge}<span class="mname">${esc(m.name)}</span><span class="mstate" aria-hidden="true">${m.on ? "On" : "Off"}</span></label>
     <span class="small" id="${id}-d">${esc(meta)} · ${esc(rounds)}${st ? `<br>${esc(st)}` : ""}</span>
   </li>`;
 }
 
+function modelsList() {
+  const shown = MODS.models.map((m, i) => [m, i]).filter(([m]) => MODF === "all" || (m.kind || {type: "LLM"}).type === MODF);
+  return shown.length ? shown.map(([m, i]) => modelRow(m, i)).join("") : `<li class="empty">No models yet. Model discovery adds new ones each morning.</li>`;
+}
+
+function modelsFilter() {
+  const n = {};
+  for (const m of MODS.models) { const t = (m.kind || {type: "LLM"}).type; n[t] = (n[t] || 0) + 1; }
+  if (MODF !== "all" && !n[MODF]) MODF = "all";
+  const b = (v, label, count, tip) => `<button type="button" data-mfilt="${v}" aria-pressed="${MODF === v}"${tip ? ` title="${esc(tip)}"` : ""}>${esc(label)} ${count}</button>`;
+  return `<div class="mfilt" role="group" aria-label="Show models of one type">${b("all", "All", MODS.models.length)}${Object.keys(MOD_KINDS).filter((t) => n[t]).map((t) => b(t, t, n[t], t + ": " + MOD_KINDS[t][1])).join("")}</div>`;
+}
+
 function modelsForm() {
-  const list = MODS.models.length ? MODS.models.map(modelRow).join("") : `<li class="empty">No models yet. Model discovery adds new ones each morning.</li>`;
   return `<div class="mform">
-    <div class="shead"><div><h2 id="mod-h">Models</h2><p class="small">Every model the pipeline is working on, newest release first. Model discovery adds new ones by itself. Switch a model off and it's no longer worked on: its queued rounds are skipped (kept, for when it's switched back on), nothing new is queued for it, and discovery leaves it alone. A round already running finishes.</p></div>
+    <div class="shead"><div><h2 id="mod-h">Models</h2><p class="small">Every model released in the last six months, plus any queued by hand, newest release first. Model discovery adds new ones by itself. Each has a type: an <b>LLM</b> writes text and code, so it can do rounds; <b>Audio</b>, <b>Image</b> and <b>Video</b> models make sound, pictures or video, <b>Decision</b> models score answers and <b>Embedding</b> models turn text into numbers, so those can't. Switch an LLM off and it's no longer worked on: its queued rounds are skipped (kept, for when it's switched back on), nothing new is queued for it, and discovery leaves it alone. A round already running finishes.</p></div>
       <button type="button" class="qb" data-mact="close" aria-label="Close models"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    <ul class="mlist" id="mlist">${list}</ul>
+    <div id="mfilt">${modelsFilter()}</div>
+    <ul class="mlist" id="mlist">${modelsList()}</ul>
     <p class="note pubhint" id="mod-said" role="status" aria-live="polite"></p>
     <p class="serr" id="mod-err" role="alert"></p>
   </div>`;
@@ -853,6 +887,14 @@ function modelsForm() {
 $("models").addEventListener("click", (ev) => {
   const b = ev.target.closest("[data-mact]");
   if (b && b.dataset.mact === "close") $("models").close();
+  const f = ev.target.closest("[data-mfilt]");
+  if (f) {
+    MODF = f.dataset.mfilt;
+    $("mfilt").innerHTML = modelsFilter();
+    $("mlist").innerHTML = modelsList();
+    const again = document.querySelector(`#mfilt [data-mfilt="${CSS.escape(MODF)}"]`);
+    if (again) again.focus();
+  }
 });
 $("models").addEventListener("close", () => { const g = document.querySelector('[data-act="models"]'); if (g) g.focus(); });
 $("models").addEventListener("change", async (ev) => {
@@ -864,7 +906,8 @@ $("models").addEventListener("change", async (ev) => {
   try {
     MODS = await post("/api/models/switch", {key, on});
     const m = MODS.models.find((x) => x.key === key) || {waiting: 0};
-    $("mlist").innerHTML = MODS.models.map(modelRow).join("");
+    $("mfilt").innerHTML = modelsFilter();
+    $("mlist").innerHTML = modelsList();
     const again = document.querySelector(`#mlist input[data-mkey="${CSS.escape(key)}"]`);
     if (again) again.focus();
     $("mod-said").textContent = on

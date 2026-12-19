@@ -502,8 +502,17 @@ def waiting_jobs(titles):
     return out
 
 
+def _json_list(text):
+    try:
+        v = json.loads(text) if text else []
+    except ValueError:
+        return []
+    return v if isinstance(v, list) else []
+
+
 def models_list():
-    """The Models list: every model discovery found or a job names, newest release first, each with its switch."""
+    """The Models list: every model discovery found or a job names, newest release first, each with its switch and
+    its type (discover.kind: LLM, Audio, Image, Video, Decision or Embedding)."""
     from . import discover
     switched = models.off()
     names = {}
@@ -511,6 +520,7 @@ def models_list():
     for r in discover.models():
         rows[r["key"]] = {"key": r["key"], "model_id": r["model_id"], "engine": r["engine"], "released": r["released"],
                           "size_gb": r["size_gb"], "found": True, "status": r["status"], "detail": r["detail"],
+                          "kind": discover.kind(_json_list(r["capabilities"]), r.get("description")),
                           "waiting": 0, "running": 0, "done": 0, "failed": 0}
         if r["model_id"]:
             names[r["model_id"]] = r["key"]
@@ -518,7 +528,9 @@ def models_list():
         k = models.key_of(j, names)
         row = rows.setdefault(k, {"key": k, "model_id": j["model"], "engine": engine_of(j["model"], j["engine"]),
                                   "released": j["released"], "size_gb": None, "found": False, "status": None,
-                                  "detail": None, "waiting": 0, "running": 0, "done": 0, "failed": 0})
+                                  "detail": None, "waiting": 0, "running": 0, "done": 0, "failed": 0,
+                                  # queued by hand: it runs in Codex, so it's an LLM; what else it reads isn't known
+                                  "kind": {"type": "LLM", "reads": None, "makes": "text and code", "rounds": True}})
         if (j["source"] or "").startswith("discovery test: "):
             continue   # the pipeline's own test task, not a round
         st = j["status"]

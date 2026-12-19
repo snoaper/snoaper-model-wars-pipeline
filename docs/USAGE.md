@@ -229,14 +229,14 @@ Things to know:
 ## Model discovery
 
 Each morning, before the queue runs ([mwp/discover.py](../mwp/discover.py)):
-1. **Find.** Ollama's library, tool-calling models, newest first. A model added in the last 30 days that hasn't been settled is looked at. Its release date is when it was added to the library.
+1. **Find.** Ollama's whole library, newest first, a page at a time. A model added in the last six months (183 days) that hasn't been settled is looked at, whatever sort it is. Its release date is when it was added to the library. Each model gets a type: **LLM** (writes text and code; some also understand images, video or audio), **Audio** (makes speech or sound), **Image** or **Video** (makes pictures or video), **Decision** (scores and picks answers) or **Embedding** (turns text into numbers for search). Only LLMs can do rounds, since each round is code to write; the others are listed with the reason.
 2. **Skip** what can't run here, with the reason: cloud-only models, models that can't call tools, models whose smallest 4-bit build won't fit in memory (48 GB less 6 GB working room and 8 GB for macOS: 37.5 GB on this Mac).
 3. **Pick a build:** the largest 4-bit build that fits, NVFP4 or MXFP4 before a GGUF of about the same size. If mlx-community on Hugging Face has a 4-bit MLX build of the same model and size, exo runs that, with the Ollama build as the fallback.
 4. **Wait** when the Ollama build needs a newer Ollama than this Mac has, or the model folder is full. It's checked again each morning, and the next newest model goes ahead. Updating Ollama is left to you.
 5. **Download and test.** Up to two new models a day. Each gets a test task (`prompts/smoke-counter.md`, never uploaded) at the top of the queue. It passes if the run completes, creates `index.html` (so its tool calls work), reports its tokens and gets the effort it was sent.
 6. **Queue.** A passed test queues every round. Two per category (the rounds with the most results on the site; on a tie, the newer round) go to the front, newest release first. The rest join the back. A model that fails on exo is tried on Ollama; one that fails on Ollama is marked failed and nothing is queued.
 
-A model already run by hand isn't tested again: its finished job stands in for the test, and its other rounds are queued with the same build. The dashboard's New models panel shows what was found and why; `MWP_DISCOVER_DAYS` and `MWP_NEW_MODELS_PER_DAY` change the 30 days and two a day.
+A model already run by hand isn't tested again: its finished job stands in for the test, and its other rounds are queued with the same build. The dashboard's New models panel shows what was found and why; `MWP_DISCOVER_DAYS` and `MWP_NEW_MODELS_PER_DAY` change the 183 days and two a day.
 
 ## The dashboard
 

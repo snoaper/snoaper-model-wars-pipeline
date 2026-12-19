@@ -36,13 +36,14 @@ def iso(n):
 CHIP = '<span class="inline-flex items-center rounded-md bg-x px-2 py-0.5 text-xs">{}</span>'
 
 
-def item(name, updated_days_ago, chips):
+def item(name, updated_days_ago, chips, about=""):
     return (f'<li x-test-model class="flex"><a href="/library/{name}" class="group w-full"><div><h2><span>{name}</span></h2>'
+            + (f'<p class="max-w-lg break-words text-neutral-800">{about}</p>' if about else "")
             + "".join(CHIP.format(c) for c in chips)
             + f'<span class="flex-none" title="Updated {day(updated_days_ago)}">{updated_days_ago}d</span></div></a></li>')
 
 
-# The library, newest first (by when each model was added), as ollama.com lists it.
+# The library, newest first (by when each model was added), as ollama.com lists it: every sort of model, 20 a page.
 LIBRARY = [
     ("alpha", 0, ["tools", "thinking", "30b"]),       # MLX build on Hugging Face: exo, with Ollama as the fallback
     ("bravo", 1, ["tools", "20b"]),                   # needs a newer Ollama, no MLX build: waits
@@ -51,8 +52,13 @@ LIBRARY = [
     ("handrun", 3, ["tools", "26b"]),                 # updated 3 days ago, but added before charlie (9 days ago)
     ("huge", 10, ["tools", "400b"]),                  # too big: skipped
     ("delta", 12, ["tools", "8b"]),                   # found, but the day's tests are used up
-    ("oldie", 45, ["tools", "7b"]),                   # out of the window: not looked at
+    ("seer", 13, ["vision", "4b"], "A small model that reads images and answers questions about them."),  # no tools
+    ("judge", 14, ["vision", "decision", "8b"], "A decision model that returns choices, yes/no probabilities and scores."),
+    ("speaker", 15, [], "A text-to-speech family that turns written text into spoken audio as it generates."),
+    ("finder", 16, ["embedding", "300m"], "An open embedding model for search."),
+    ("oldie", 200, ["tools", "7b"]),                  # out of the six-month window: not looked at
 ]
+PAGES = [LIBRARY[:6], LIBRARY[6:], [("ancient", 400, ["tools", "7b"])]]   # the last page is never asked for
 GB = 10 ** 9
 TAGS = {   # tag: (size in bytes, file_type, requires, capabilities)
     "alpha": {"30b": (19 * GB, "Q4_K_M", None, []), "30b-nvfp4": (18 * GB, "", "0.40.10", ["completion", "tools", "thinking"]),
@@ -99,8 +105,10 @@ class Fake(http.server.BaseHTTPRequestHandler):
         q = urllib.parse.parse_qs(u.query)
         SEEN.append((self.path, self.headers.get("user-agent")))
         parts = u.path.strip("/").split("/")
-        if u.path == "/search" and q.get("c") == ["tools"] and q.get("o") == ["newest"]:
-            return self.send("<ul>" + "".join(item(*m) for m in LIBRARY) + "</ul>", "text/html")
+        if u.path == "/search" and "c" not in q and q.get("o") == ["newest"] and self.headers.get("hx-request") == "true":
+            n = int(q.get("page", ["1"])[0])
+            return self.send("<ul>" + "".join(item(*m) for m in (PAGES[n - 1] if n <= len(PAGES) else [])) + "</ul>",
+                             "text/html")
         if parts[0] == "library" and parts[-1] == "tags":
             name = parts[1]
             links = "".join(f'<a href="/library/{name}:{t}">{t}</a>' for t in list(TAGS.get(name, {})) + ["latest", "cloud"])
@@ -195,7 +203,11 @@ check("the library is read newest first", names == [m[0] for m in LIBRARY], name
 rel = {m["name"]: m["released"] for m in lib}
 check("a release date is the earliest update at or above it (handrun, updated 3 days ago, was added 9+ days ago)",
       rel["alpha"] == iso(0) and rel["bravo"] == iso(1) and rel["charlie"] == iso(9) and rel["handrun"] == iso(9)
-      and rel["oldie"] == iso(45), rel)
+      and rel["oldie"] == iso(200), rel)
+check("every sort of model is read a page at a time, not only those that call tools",
+      {"seer", "judge", "speaker", "finder"} <= set(names) and any("page=2" in p for p, _ in SEEN), names)
+check("reading stops at the first page that goes past the six-month window",
+      "ancient" not in names and not any("page=3" in p for p, _ in SEEN), [p for p, _ in SEEN if "search" in p])
 m = {x["name"]: x for x in lib}
 check("a model only in Ollama's cloud is spotted", m["cloudy"]["cloud_only"] and not m["alpha"]["cloud_only"])
 check("capabilities and sizes come from the chips", m["alpha"]["capabilities"] == ["tools", "thinking"]
@@ -228,6 +240,25 @@ jid, _ = queue.add("handrun:26b-nvfp4", str(SITE / "g-most.md"), "high", engine=
 finish_test(jid)   # a completed round run by hand: it stands in for the test
 plan = by_key(discover.plan(log=lambda *_: None))
 check("models older than the window aren't looked at", "oldie" not in plan, list(plan))
+check("Ollama's description of each model is kept",
+      plan["speaker"]["description"].startswith("A text-to-speech family"), plan["speaker"])
+check("a model that isn't an LLM is listed with why it can't do rounds",
+      plan["judge"]["action"] == "skip" and "decision model" in plan["judge"]["why"]
+      and plan["speaker"]["action"] == "skip" and "speech" in plan["speaker"]["why"]
+      and plan["finder"]["action"] == "skip" and "embedding model" in plan["finder"]["why"],
+      {k: plan[k]["why"] for k in ("judge", "speaker", "finder")})
+check("an LLM that can't call tools is skipped, saying so", plan["seer"]["action"] == "skip"
+      and "tools" in plan["seer"]["why"], plan["seer"])
+K = discover.kind
+check("each model gets a clear type",
+      K(["tools", "thinking"])["type"] == "LLM" and K(["vision", "decision"])["type"] == "Decision"
+      and K(["embedding", "vision", "audio"])["type"] == "Embedding"
+      and K([], "Phonon is a text-to-speech family.")["type"] == "Audio"
+      and K([], "A text-to-video model that makes short clips.")["type"] == "Video"
+      and K([], "Fast text-to-image generation.")["type"] == "Image" and not K([], "text-to-image")["rounds"])
+o = K(["vision", "tools", "audio"], "A single model that understands text, images, video and audio, and answers in text and speech")
+check("an LLM's list says what it understands: text, images, video, audio", o["type"] == "LLM" and o["rounds"]
+      and o["reads"] == ["text", "images", "video", "audio"] and "speech" in o["makes"], o)
 check("alpha runs on exo, with its Ollama build as the fallback", plan["alpha"]["action"] == "test"
       and plan["alpha"]["engine"] == "exo" and plan["alpha"]["model_id"] == "mlx-community/Alpha-30B-MLX-4bit"
       and plan["alpha"]["fallback"]["model_id"] == "alpha:30b-nvfp4", plan["alpha"])
@@ -250,6 +281,8 @@ check("two new models start their test: alpha on exo, then charlie on Ollama",
 check("the third waits for a later morning", rows["delta"]["status"] == "waiting" and "later morning" in rows["delta"]["detail"])
 check("skips and waits are recorded with the reason", rows["cloudy"]["status"] == "skipped" and rows["bravo"]["status"] == "waiting"
       and rows["huge"]["status"] == "skipped")
+check("what sort of model it is is recorded too", rows["judge"]["status"] == "skipped"
+      and "decision" in rows["judge"]["capabilities"] and rows["speaker"]["description"].startswith("A text-to-speech"))
 ta = queue.get(rows["alpha"]["test_job"])
 check("the test task goes to the top, at the effort its rounds will use, and is a test (never uploaded)",
       ta["priority"] == discover.SMOKE_PRIORITY and ta["effort"] == "high" and ta["prompt_kind"] == "test"

@@ -396,7 +396,7 @@ def cmd_discover(a):
         for r in rows:
             print(f"  {r['key'][:24]:<24} {r['released'] or '-':<10} {r['status']:<8} {(r['detail'] or '')[:110]}")
         return 0
-    print(f"Ollama's tool-calling models added in the last {discover.DISCOVER_DAYS} days, newest first. "
+    print(f"Ollama's models added in the last {discover.DISCOVER_DAYS} days, newest first. "
           f"Up to {discover.memory_limit_gb()} GB fits in memory; {a.new_per_day if a.new_per_day is not None else discover.NEW_PER_DAY} new models a day.")
     got = discover.daily(log=print, dry_run=a.dry_run, new_per_day=a.new_per_day)
     if a.dry_run:

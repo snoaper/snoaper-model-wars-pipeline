@@ -7,7 +7,8 @@ anyone can see exactly how a result was made, or run the same test themselves an
 ## How it works
 
 The pipeline runs every morning at 06:00, or when you press Start on the dashboard. First it looks for new models:
-the newest tool-calling models in Ollama's library that fit this Mac, newest release first. It downloads up to two a
+every model added to Ollama's library in the last six months, newest release first. Each gets a type (LLM, Audio,
+Image, Video, Decision or Embedding); only LLMs that can call tools and fit this Mac can do rounds. It downloads up to two a
 day (an MLX build for exo when Hugging Face has one, otherwise Ollama's), gives each a short test task, and when the
 test passes queues every round for it: two rounds per category go to the front, the rest to the back. Then for each
 job in the queue (one model, one prompt, one effort level), it:

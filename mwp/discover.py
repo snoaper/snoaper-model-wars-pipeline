@@ -1,11 +1,12 @@
 """Model discovery: every morning in `mw daily`, or by hand with `mw discover`.
 
-1. Find. Ollama's library lists the models that can call tools, newest first (sorted by when each was added). A
-   model added in the last DISCOVER_DAYS days that discovery hasn't settled yet is a candidate. Its release date is
-   when it was added to Ollama's library: the page shows only each model's last update, so the date is the earliest
-   update among it and every model above it, which were all added after it.
-2. Skip what can't run here, with the reason: models that only run in Ollama's cloud, that can't call tools, or whose
-   smallest 4-bit build doesn't fit in this Mac's memory.
+1. Find. Ollama's library lists every model, newest first (sorted by when each was added), a page at a time. A
+   model added in the last DISCOVER_DAYS days (about six months) that discovery hasn't settled yet is a candidate,
+   whatever sort it is. Its release date is when it was added to Ollama's library: the page shows only each model's
+   last update, so the date is the earliest update among it and every model above it, which were all added after it.
+   Each model gets a type (kind()): an LLM, a speech, image or video maker, a decision model or an embedding model.
+2. Skip what can't run here, with the reason: models that aren't LLMs (they can't write a round's code), that only
+   run in Ollama's cloud, that can't call tools, or whose smallest 4-bit build doesn't fit in this Mac's memory.
 3. Pick a build: the largest size that fits; at about the same size, an MLX build (NVFP4, MXFP4) before a 4-bit GGUF.
    If Hugging Face's mlx-community has a 4-bit MLX build of the same model and size, exo runs that instead (exo is
    preferred, because it can split a model across Macs), unless exo can't run its architecture. The Ollama build is
@@ -42,7 +43,8 @@ from pathlib import Path
 from . import config, queue
 from . import models as switches   # the Models list's on/off switches (discover.models() is this file's own)
 
-DISCOVER_DAYS = int(os.environ.get("MWP_DISCOVER_DAYS", "30"))
+DISCOVER_DAYS = int(os.environ.get("MWP_DISCOVER_DAYS", "183"))   # about six months
+LIBRARY_PAGES = 30              # at most this many pages of Ollama's library (20 models a page) are read
 NEW_PER_DAY = int(os.environ.get("MWP_NEW_MODELS_PER_DAY", "2"))
 MACOS_RESERVE_GB = 8            # left for macOS and the apps, on top of the run's own working room
 OLLAMA_SITE = os.environ.get("MWP_OLLAMA_SITE", "https://ollama.com")
@@ -70,6 +72,7 @@ CREATE TABLE IF NOT EXISTS models (
     fallback TEXT,                 -- JSON: the Ollama build to try if exo fails its test
     size_gb REAL,
     capabilities TEXT,             -- JSON list from Ollama: tools, thinking, vision …
+    description TEXT,              -- Ollama's one-line description of it
     test_job INTEGER,
     jobs TEXT,                     -- JSON list of the round jobs queued
     updated_at TEXT
@@ -84,10 +87,12 @@ class DiscoveryError(RuntimeError):
 
 # ---------- reading the listings ----------
 
-def _get(url, accept=None, timeout=30):
+def _get(url, accept=None, timeout=30, part=False):
     headers = dict(UA)
     if accept:
         headers["accept"] = accept
+    if part:
+        headers["hx-request"] = "true"   # the page's own "load more" asks this way, and gets that page's list
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as r:
             return r.read()
@@ -102,12 +107,41 @@ def _json(url, accept=None):
         raise DiscoveryError(f"{url} didn't send JSON")
 
 
-CAPS = ("tools", "thinking", "vision", "audio", "embedding", "cloud")
+CAPS = ("tools", "thinking", "vision", "audio", "embedding", "decision", "cloud")
+
+
+def kind(capabilities, description=""):
+    """What sort of model it is, for the Models list: {"type", "reads", "makes", "rounds"}. type is LLM (writes text
+    and code), Audio (makes speech or sound), Image or Video (makes pictures or video), Decision (scores and picks
+    answers) or Embedding (turns text into numbers). rounds: whether it can do Model Wars rounds at all."""
+    caps, d = set(capabilities or []), (description or "").lower()
+    if "embedding" in caps:
+        t, makes = "Embedding", "numbers that stand for its input, for search"
+    elif "decision" in caps:
+        t, makes = "Decision", "choices, yes/no answers and scores"
+    elif re.search(r"text[- ]to[- ](speech|audio|music)|\btts\b|speech synthesis|generates? (speech|music|audio)", d):
+        t, makes = "Audio", "speech or sound"
+    elif re.search(r"text[- ]to[- ]video|video generation|generates? videos?", d):
+        t, makes = "Video", "video"
+    elif re.search(r"text[- ]to[- ]image|image generation|generates? images?", d):
+        t, makes = "Image", "pictures"
+    else:
+        t, makes = "LLM", "text and code" + (" and speech" if "audio" in caps and "speech" in d else "")
+    reads = ["text"] + (["images"] if "vision" in caps else []) \
+        + (["video"] if "vision" in caps and "video" in d else []) + (["audio"] if "audio" in caps else [])
+    return {"type": t, "reads": reads, "makes": makes, "rounds": t == "LLM"}
+
+
+NOT_LLM = {"Embedding": "it's an embedding model: it turns text into numbers for search, and can't write anything",
+           "Decision": "it's a decision model: it scores and picks answers, and can't write a round's code",
+           "Audio": "it makes speech or sound, and can't write a round's code",
+           "Image": "it makes pictures, and can't write a round's code",
+           "Video": "it makes video, and can't write a round's code"}
 
 
 def parse_library(page):
     """Ollama's search page, newest first -> [{"name", "updated", "released", "rank", "capabilities", "sizes",
-    "cloud_only"}]. released is the earliest update date among this model and every model above it."""
+    "cloud_only", "description"}]. released is the earliest update date among this model and every model above it."""
     out, earliest = [], None
     for item in re.findall(r"<li\b[^>]*>(.*?)</li>", page, re.S):
         m = re.search(r'href="/library/([a-z0-9][a-z0-9._-]*)"', item)
@@ -123,16 +157,34 @@ def parse_library(page):
         chips = [html.unescape(c).strip().lower() for c in re.findall(r"<span[^>]*rounded-md[^>]*>([^<]+)</span>", item)]
         caps = [c for c in chips if c in CAPS]
         sizes = [c for c in chips if re.fullmatch(r"e?[0-9.]+[bmk](-a[0-9.]+b)?", c)]
+        about = re.search(r"<p\b[^>]*>(.*?)</p>", item, re.S)
         out.append({"name": m.group(1), "updated": updated.isoformat() if updated else None,
                     "released": earliest.isoformat() if earliest else None, "rank": len(out),
                     "capabilities": [c for c in caps if c != "cloud"], "sizes": sizes,
-                    "cloud_only": "cloud" in caps and not sizes})
+                    "cloud_only": "cloud" in caps and not sizes,
+                    "description": " ".join(html.unescape(re.sub(r"<[^>]+>", "", about.group(1))).split()) if about else ""})
     return out
 
 
-def library():
-    """The models in Ollama's library that can call tools, newest first."""
-    return parse_library(_get(OLLAMA_SITE + "/search?c=tools&o=newest").decode("utf-8", "replace"))
+def library(days=None):
+    """Every model in Ollama's library added in the last `days` days (DISCOVER_DAYS), newest first, read a page at a
+    time, plus the first one older than that. Release dates and ranks run across all the pages."""
+    days = DISCOVER_DAYS if days is None else days
+    out, seen, earliest = [], set(), None
+    for n in range(1, LIBRARY_PAGES + 1):
+        page = _get(OLLAMA_SITE + "/search?o=newest" + (f"&page={n}" if n > 1 else ""), part=True)
+        items = [m for m in parse_library(page.decode("utf-8", "replace")) if m["name"] not in seen]
+        if not items:
+            break
+        for m in items:
+            if m["updated"] and (earliest is None or m["updated"] < earliest):
+                earliest = m["updated"]
+            m["released"], m["rank"] = earliest, len(out)
+            seen.add(m["name"])
+            out.append(m)
+        if earliest and not _recent(earliest, days):
+            break                                   # everything further down was added earlier still
+    return out
 
 
 def parse_tags(page, name):
@@ -310,6 +362,8 @@ def exo_failed():
 def _db():
     db = queue.connect()
     db.executescript(SCHEMA)
+    if "description" not in {c[1] for c in db.execute("PRAGMA table_info(models)")}:
+        db.execute("ALTER TABLE models ADD COLUMN description TEXT")    # added December 2026
     return db
 
 
@@ -366,7 +420,11 @@ def queue_engine(job):
 
 def decide(m, limit_gb, local_ollama, failed_archs, no_exo=False):
     """One model from the listing -> a decision: {"action": "test" | "adopt" | "wait" | "skip" | "fail", "why", …}."""
-    d = {"key": m["name"], "released": m["released"], "rank": m["rank"], "capabilities": m["capabilities"]}
+    d = {"key": m["name"], "released": m["released"], "rank": m["rank"], "capabilities": m["capabilities"],
+         "description": m.get("description") or ""}
+    k = kind(m["capabilities"], m.get("description"))
+    if not k["rounds"]:
+        return dict(d, action="skip", why=NOT_LLM[k["type"]])
     if m["cloud_only"]:
         return dict(d, action="skip", why="it only runs in Ollama's cloud, not on this Mac")
     if "tools" not in m["capabilities"]:
@@ -430,6 +488,7 @@ def plan(log=print):
                 row = get(m["name"])
         if row and row["status"] in SETTLED:
             out.append({"key": m["name"], "released": m["released"], "rank": m["rank"], "action": "settled",
+                        "capabilities": m["capabilities"], "description": m.get("description") or "",
                         "why": f"{row['status']}: {row['detail'] or ''}".strip()})
             continue
         out.append(decide(m, limit_gb, local, failed_archs,
@@ -482,12 +541,12 @@ def start_test(d, log=print):
     room, limit = folder_room_gb()
     if d["size_gb"] > room:
         save(d["key"], released=d["released"], rank=d["rank"], status="waiting", capabilities=d["capabilities"],
-             detail=f"the model folder is full: it needs {d['size_gb']} GB and {max(room, 0)} GB is left of "
+             description=d.get("description"), detail=f"the model folder is full: it needs {d['size_gb']} GB and {max(room, 0)} GB is left of "
                     f"{limit:g} GB. Checked again each morning")
         raise DiscoveryError("the model folder is full")
     save(d["key"], released=d["released"], rank=d["rank"], status="testing", engine=d["engine"],
          model_id=d["model_id"], size_gb=d["size_gb"], fallback=d.get("fallback"), capabilities=d["capabilities"],
-         test_job=None, detail="downloading")
+         description=d.get("description"), test_job=None, detail="downloading")
     try:
         efforts = _download(d["engine"], d["model_id"], log)
     except Exception as e:
@@ -529,6 +588,8 @@ def _daily(log, dry_run, new_per_day):
     started = 0
     for d in decisions:
         if d["action"] == "settled":
+            if not dry_run:   # keep what sort of model it is up to date (rows found before types were kept)
+                save(d["key"], capabilities=d["capabilities"], description=d["description"])
             continue
         line = f"discovery: {d['key']} (out {d['released']}): {d['action']}, {d['why']}"
         if switches.is_off(key=d["key"], model_id=d.get("model_id")):
@@ -539,19 +600,19 @@ def _daily(log, dry_run, new_per_day):
             continue
         if d["action"] in ("skip", "wait", "fail"):
             save(d["key"], released=d["released"], rank=d["rank"], capabilities=d["capabilities"], detail=d["why"],
-                 status={"skip": "skipped", "wait": "waiting", "fail": "failed"}[d["action"]])
+                 description=d["description"], status={"skip": "skipped", "wait": "waiting", "fail": "failed"}[d["action"]])
             log(line)
             continue
         if d["action"] == "adopt":
             save(d["key"], released=d["released"], rank=d["rank"], capabilities=d["capabilities"], engine=d["engine"],
-                 model_id=d["model_id"], effort=d["effort"], status="testing")
+                 description=d["description"], model_id=d["model_id"], effort=d["effort"], status="testing")
             ids = queue_rounds(get(d["key"]), log)
             save(d["key"], status="queued", jobs=ids, detail=f"{d['why']}: {len(ids)} rounds queued")
             log(f"{line}: {len(ids)} rounds queued")
             continue
         if started >= new_per_day:
             save(d["key"], released=d["released"], rank=d["rank"], status="waiting", capabilities=d["capabilities"],
-                 detail=f"found; its test starts on a later morning ({new_per_day} new models a day)")
+                 description=d["description"], detail=f"found; its test starts on a later morning ({new_per_day} new models a day)")
             log(f"discovery: {d['key']} (out {d['released']}) found; its test starts on a later morning "
                 f"({new_per_day} new models a day)")
             continue
