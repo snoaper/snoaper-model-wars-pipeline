@@ -268,6 +268,15 @@ def run_one(job, q, log=stamp):
     return "held"
 
 
+def _after_job(job_id, log):
+    """Model discovery queues a new model's rounds once its test task has passed (or tries its other build)."""
+    try:
+        from . import discover
+        discover.on_job_finished(job_id, log=log)
+    except Exception as e:
+        log(f"discovery couldn't act on job #{job_id}: {type(e).__name__}: {e}")
+
+
 def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
     """Run the queue until it's empty, or until the machine has stayed busy (or short of memory) for wait_min minutes
     in a row. until ("HH:MM") stops it starting new jobs after that time of day."""
@@ -342,6 +351,7 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                         queue.finish(j["id"], "blocked", str(e))
                         summary["outcomes"][j["id"]] = "blocked"
                         log(f"job #{j['id']} blocked: {e}")
+                        _after_job(j["id"], log)
                         continue
                     if pre["free_gb"] >= pre["need_gb"]:
                         pick = j
@@ -360,6 +370,7 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                 outcome = run_one(pick, q, log)
                 summary["ran"].append(pick["id"])
                 summary["outcomes"][pick["id"]] = outcome
+                _after_job(pick["id"], log)
         finally:
             for name, eng in ENGINES.items():
                 if name not in engines_before and eng.is_up():

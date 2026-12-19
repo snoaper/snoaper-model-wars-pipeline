@@ -74,8 +74,11 @@ def connect():
     db = sqlite3.connect(DB, timeout=30)
     db.row_factory = sqlite3.Row
     db.executescript(SCHEMA)
-    if "context" not in {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}:
+    cols = {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}
+    if "context" not in cols:
         db.execute("ALTER TABLE jobs ADD COLUMN context INTEGER")  # per-job context window, in tokens (19 Dec 2026)
+    if "released" not in cols:
+        db.execute("ALTER TABLE jobs ADD COLUMN released TEXT")    # the model's release date, set by discovery (19 Dec 2026)
     return db
 
 
@@ -85,7 +88,7 @@ def _event(db, job_id, event, detail=None):
 
 
 def add(model, prompt_path, effort, engine="auto", timeout_min=config.DEFAULT_TIMEOUT_MIN, priority=0,
-        source="by hand", again=False, context=None):
+        source="by hand", again=False, context=None, released=None):
     """Queue one job. Returns (job id, None), or (None, reason) when an identical job is already queued or done."""
     from .run import load_prompt
     text = Path(prompt_path).read_text()
@@ -99,9 +102,10 @@ def add(model, prompt_path, effort, engine="auto", timeout_min=config.DEFAULT_TI
             return None, f"job #{same['id']} is already {same['status']} for this model, prompt version and effort"
         cur = db.execute(
             "INSERT INTO jobs (created_at, source, model, engine, effort, timeout_min, priority, prompt_id, prompt_kind,"
-            " prompt_file, prompt_sha256, prompt_text, status, context) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)",
+            " prompt_file, prompt_sha256, prompt_text, status, context, released)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
             (now_iso(), source, model, engine, effort, timeout_min, priority, meta["id"], meta.get("kind", "benchmark"),
-             str(prompt_path), sha, text, context))
+             str(prompt_path), sha, text, context, released))
         _event(db, cur.lastrowid, "queued", source)
         return cur.lastrowid, None
 

@@ -115,6 +115,12 @@ Only complete runs are sent to snoaper.uk. A stalled, timed-out or failed run ge
 
 Installs the daily schedule: a launchd agent that runs `./mw daily` at 06:00 (`--at 07:30` for another time). `./mw schedule status` and `./mw schedule remove` also work. `./mw daily` is what the schedule runs, and can be run by hand.
 
+```bash
+./mw discover --dry-run
+```
+
+Says what model discovery would do today, downloading and queueing nothing. `./mw discover` does it (the daily run does this each morning), and `./mw discover list` shows every model it has seen and what it decided. See "Model discovery" below.
+
 ## Which engine runs a model
 
 1. If the job names an engine, that one.
@@ -208,15 +214,27 @@ The site end is a Cloudflare Worker, `model-wars-runs`, with its own R2 bucket a
 
 `mw schedule install` adds a launchd agent, `uk.snoaper.model-wars-pipeline`, that runs `./mw daily` at 06:00:
 1. copies the site's round prompts into `prompts/site/`;
-2. uploads anything waiting in the outbox;
-3. stops if nothing is queued;
-4. otherwise runs the worker.
+2. looks for new models (below);
+3. uploads anything waiting in the outbox;
+4. stops if nothing is queued;
+5. otherwise runs the worker.
 
 Things to know:
 - If the Mac is asleep at 06:00, the run starts when it wakes. While it runs, the Mac is kept awake.
 - It runs from this folder, so it stops working if the folder is moved or deleted. Run `mw schedule install` again after moving it.
 - Its output goes to `data/logs/daily.log`.
-- Finding new models isn't built yet, so today it only runs jobs queued by hand.
+
+## Model discovery
+
+Each morning, before the queue runs ([mwp/discover.py](../mwp/discover.py)):
+1. **Find.** Ollama's library, tool-calling models, newest first. A model added in the last 30 days that hasn't been settled is looked at. Its release date is when it was added to the library.
+2. **Skip** what can't run here, with the reason: cloud-only models, models that can't call tools, models whose smallest 4-bit build won't fit in memory (48 GB less 6 GB working room and 8 GB for macOS: 37.5 GB on this Mac).
+3. **Pick a build:** the largest 4-bit build that fits, NVFP4 or MXFP4 before a GGUF of about the same size. If mlx-community on Hugging Face has a 4-bit MLX build of the same model and size, exo runs that, with the Ollama build as the fallback.
+4. **Wait** when the Ollama build needs a newer Ollama than this Mac has, or the model folder is full. It's checked again each morning, and the next newest model goes ahead. Updating Ollama is left to you.
+5. **Download and test.** Up to two new models a day. Each gets a test task (`prompts/smoke-counter.md`, never uploaded) at the top of the queue. It passes if the run completes, creates `index.html` (so its tool calls work), reports its tokens and gets the effort it was sent.
+6. **Queue.** A passed test queues every round. Two per category (the rounds with the most results on the site; on a tie, the newer round) go to the front, newest release first. The rest join the back. A model that fails on exo is tried on Ollama; one that fails on Ollama is marked failed and nothing is queued.
+
+A model already run by hand isn't tested again: its finished job stands in for the test, and its other rounds are queued with the same build. The dashboard's New models panel shows what was found and why; `MWP_DISCOVER_DAYS` and `MWP_NEW_MODELS_PER_DAY` change the 30 days and two a day.
 
 ## The dashboard
 
@@ -224,7 +242,7 @@ Open **Snoaper Model Wars Pipeline** from ~/Applications (or run `./mw dashboard
 
 What it shows, all live from the queue, the ledger and the running job:
 - the controls, beside "Upload connected":
-  - **Start** starts the pipeline now: the same `mw daily` the 06:00 schedule runs (prompts synced, then the queue run job after job), kept awake, and it carries on if you close the app.
+  - **Start** starts the pipeline now: the same `mw daily` the 06:00 schedule runs (prompts synced, new models found, then the queue run job after job), kept awake, and it carries on if you close the app.
   - **Stop after this run** lets the running job finish (checks, wipe, upload) and stops before the next one; press it again (Undo) to carry on. The next morning's run starts as usual.
   - **Emergency stop** asks first, then stops the run now: everything it started is stopped, its sandbox deleted, its partial work set aside in `data/interrupted/` and never sent, the engines unloaded, and its job put back in the queue without using up an attempt. The Arena shows "Stopped · emergency stop". Esc cancels the question.
   - While it runs the bar shows "Running" (or "Single run going" for a `mw run` started by hand).

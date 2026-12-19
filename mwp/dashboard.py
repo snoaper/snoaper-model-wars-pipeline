@@ -42,8 +42,8 @@ MILESTONES = [
     {"name": "Ollama engine", "state": "done", "note": "Done 18 Dec"},
     {"name": "Upload to snoaper.uk", "state": "done", "note": "Done 19 Dec"},
     {"name": "Queue and schedule", "state": "done", "note": "Done 19 Dec"},
-    {"name": "Model discovery", "state": "next", "note": "Next"},
-    {"name": "Prompt pusher", "state": "later", "note": "Later"},
+    {"name": "Model discovery", "state": "done", "note": "Done 19 Dec"},
+    {"name": "Prompt pusher", "state": "next", "note": "Next"},
     {"name": "Two Macs", "state": "later", "note": "March"},
 ]
 
@@ -449,7 +449,32 @@ def job_view(j, titles):
         "round_title": titles.get(j["prompt_id"]) or j["prompt_id"], "status": j["status"], "detail": j["detail"],
         "on_mac": info["on_mac"], "size_gb": info["size_gb"], "need_gb": memory_needed(info, context),
         "context_editable": engine == "ollama" and j["status"] in queue.READY,
+        "released": j["released"], "found_by": discovery_role(j["source"]),
     }
+
+
+def discovery_role(source):
+    """How model discovery queued a job: "test", "first look", "round", or None for a job queued by hand."""
+    source = source or ""
+    if source.startswith("discovery test: "):
+        return "test"
+    if source.startswith("discovery: "):
+        return "first look" if source.endswith("(first look)") else "round"
+    return None
+
+
+def discovery_view():
+    def get():
+        from . import discover
+        rows = []
+        for r in discover.models()[:30]:
+            rows.append({"key": r["key"], "released": r["released"], "status": r["status"], "detail": r["detail"],
+                         "engine": r["engine"], "model_id": r["model_id"], "size_gb": r["size_gb"]})
+        return {"models": rows, "days": discover.DISCOVER_DAYS, "per_day": discover.NEW_PER_DAY}
+    try:
+        return cached("discovery", 15, get)
+    except Exception as e:
+        return {"models": [], "error": f"{type(e).__name__}: {e}"}
 
 
 def waiting_jobs(titles):
@@ -794,6 +819,7 @@ def state():
         "now": now, "machine": machine(), "engines": engines_info(), "upload": upload_info(), "schedule": schedule_info(),
         "milestones": MILESTONES, "running": job, "arena": arena, "waiting": waiting_jobs(titles),
         "history": history(titles, ledger), "lifetime": lifetime(ledger), "folder": model_folder(titles, ledger),
+        "discovery": discovery_view(),
         "idle_stop_min": config.IDLE_STOP_MIN, "worker": worker.status(), "project": str(config.PROJECT), "data": str(config.DATA), "contexts": [{"tokens": c, "label": ctx_label(c)} for c in CONTEXTS],
     }
 

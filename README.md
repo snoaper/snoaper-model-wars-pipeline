@@ -6,8 +6,11 @@ anyone can see exactly how a result was made, or run the same test themselves an
 
 ## How it works
 
-The pipeline runs every morning at 06:00, or when you press Start on the dashboard. For each job in the queue (one
-model, one prompt, one effort level), it:
+The pipeline runs every morning at 06:00, or when you press Start on the dashboard. First it looks for new models:
+the newest tool-calling models in Ollama's library that fit this Mac, newest release first. It downloads up to two a
+day (an MLX build for exo when Hugging Face has one, otherwise Ollama's), gives each a short test task, and when the
+test passes queues every round for it: two rounds per category go to the front, the rest to the back. Then for each
+job in the queue (one model, one prompt, one effort level), it:
 
 1. **Waits for a quiet Mac:** on mains power, CPU and GPU idle, nothing heavy running, so timings are fair.
 2. **Loads the model fresh** on exo or, for models exo can't run, Ollama. Every model is unloaded and every cache
@@ -121,12 +124,16 @@ Settings are saved in `data/settings.json`, which stays on your Mac.
 | `prompts/site/` | each Model Wars round's prompt, copied from snoaper.uk by `./mw prompts sync` |
 | `isolation-block.txt` | the isolation rules added after every prompt |
 | `site-worker/` | the Cloudflare Worker that receives uploads, lists result cards and, set up from Settings, serves your own results page |
-| `tests/` | tests for the upload, the publishing steps and the Worker |
+| `tests/` | tests for model discovery, the upload, the publishing steps and the Worker |
 | `docs/` | the details: [USAGE.md](docs/USAGE.md) (every command and stage), [ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams), [UPLOAD.md](docs/UPLOAD.md) (how results reach the site) |
 
 `data/` holds this machine's runs, queue and ledger. It's made on first use and isn't in the repository.
 
 ## Tests
+
+```bash
+python3 tests/discover_test.py
+```
 
 ```bash
 python3 tests/upload_test.py

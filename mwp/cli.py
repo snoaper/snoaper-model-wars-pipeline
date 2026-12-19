@@ -306,7 +306,11 @@ def cmd_daily(a):
                      f"{got['same']} unchanged")
     except Exception as e:
         worker.stamp(f"couldn't sync prompts from the site ({e}); carrying on with the ones already here")
-    worker.stamp("model discovery isn't built yet; running the queue only")
+    from . import discover
+    try:
+        discover.daily(log=worker.stamp)
+    except Exception as e:
+        worker.stamp(f"model discovery stopped with an error ({type(e).__name__}: {e}); running the queue anyway")
     if not queue.jobs(["queued", "waiting"]):
         if upload.pending():
             ok, why = upload.configured()
@@ -379,6 +383,25 @@ def cmd_prompts(a):
     if got["gone"]:
         print("no longer on the site (kept): " + ", ".join(got["gone"]))
     return 0
+
+
+def cmd_discover(a):
+    from . import discover
+    if a.action == "list":
+        rows = discover.models()
+        if not rows:
+            print("discovery hasn't seen any models yet (mw discover --dry-run shows what it would do)")
+            return 0
+        print(f"  {'model':<24} {'out':<10} {'status':<8} detail")
+        for r in rows:
+            print(f"  {r['key'][:24]:<24} {r['released'] or '-':<10} {r['status']:<8} {(r['detail'] or '')[:110]}")
+        return 0
+    print(f"Ollama's tool-calling models added in the last {discover.DISCOVER_DAYS} days, newest first. "
+          f"Up to {discover.memory_limit_gb()} GB fits in memory; {a.new_per_day if a.new_per_day is not None else discover.NEW_PER_DAY} new models a day.")
+    got = discover.daily(log=print, dry_run=a.dry_run, new_per_day=a.new_per_day)
+    if a.dry_run:
+        print("dry run: nothing was downloaded, queued or recorded")
+    return 0 if got is not None else 1
 
 
 def cmd_schedule(a):
@@ -502,7 +525,7 @@ def main(argv=None):
                    help="for testing: run even if the machine isn't quiet (recorded in each run)")
     w.set_defaults(fn=cmd_worker)
 
-    d = sub.add_parser("daily", help="what the 06:00 schedule runs: upload what's waiting, then run the queue")
+    d = sub.add_parser("daily", help="what the 06:00 schedule runs: sync prompts, discover new models, then run the queue")
     d.add_argument("--wait", type=int, default=None)
     d.add_argument("--max-jobs", type=int, default=None)
     d.add_argument("--until", default=None)
@@ -523,6 +546,13 @@ def main(argv=None):
     pr = sub.add_parser("prompts", help="copy the site's round prompts into prompts/site/")
     pr.add_argument("action", choices=["sync"], nargs="?", default="sync")
     pr.set_defaults(fn=cmd_prompts)
+
+    dv = sub.add_parser("discover", help="find new models, download them and queue a test (mw daily does this each morning)")
+    dv.add_argument("action", choices=["now", "list"], nargs="?", default="now",
+                    help="now: look for new models and act; list: what discovery has seen and decided")
+    dv.add_argument("--dry-run", action="store_true", help="only say what it would do: no downloads, nothing queued")
+    dv.add_argument("--new-per-day", type=int, default=None, help="how many new models may start their test (default 2)")
+    dv.set_defaults(fn=cmd_discover)
 
     sc = sub.add_parser("schedule", help="install, remove or check the daily launchd schedule")
     sc.add_argument("action", choices=["install", "remove", "status"], nargs="?", default="status")

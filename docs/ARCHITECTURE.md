@@ -87,6 +87,7 @@ The sandbox is built from macOS's own sandboxing, so it needs no downloads. Befo
 | Bundle and checks | [mwp/package.py](../mwp/package.py) |
 | Machine details, cost | [mwp/telemetry.py](../mwp/telemetry.py), [mwp/pricing.py](../mwp/pricing.py) |
 | Queue | [mwp/queue.py](../mwp/queue.py) |
+| Model discovery | [mwp/discover.py](../mwp/discover.py) |
 | Quiet check | [mwp/quiet.py](../mwp/quiet.py) |
 | Worker, lock, recovery | [mwp/worker.py](../mwp/worker.py) |
 | Upload | [mwp/upload.py](../mwp/upload.py) |
