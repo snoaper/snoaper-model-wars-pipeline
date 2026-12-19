@@ -252,6 +252,7 @@ What it shows, all live from the queue, the ledger and the running job:
 - the model folder: both engines' models with sizes, how full the 600 GB limit is, and a Delete button with a confirm step (models a queued or running job needs can't be deleted; an Ollama model is deleted from the store the Ollama app shares, and the confirm step says so);
 - History: every finished job, listed, stored or failed with the reason, a play link, and Retry for failed ones;
 - lifetime totals per device: jobs, tokens read, written and total, and API-equivalent cost.
+- **Settings**: where results go (keep them on this Mac, publish to your own Cloudflare, or to your own website), each with a **Setup prompt** button that copies full setup instructions for a coding agent; sign-ins; where the prompts come from; the app paths, the daily start time and the model folder limit.
 
 Run figures come from `data/live.json`, which the run writes as it goes; lifetime totals come from the ledger, which now keeps each run's tokens and cost (`mw dashboard` adds them for older runs once). To rebuild the app after changing it: `./app/build.sh`.
 

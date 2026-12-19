@@ -22,6 +22,7 @@ import shutil
 import socketserver
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 from . import config, listing, live, queue, worker
@@ -943,6 +944,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/settings":
             try:
                 return self._send(200, settings_view())
+            except Exception as e:
+                return self._send(500, {"error": f"{type(e).__name__}: {e}"})
+        if path == "/api/setup-prompt":
+            from . import setup_prompts
+            mode = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("for", [""])[0]
+            if mode not in setup_prompts.FILES:
+                return self._send(400, {"error": "say which: off, cloudflare or site"})
+            try:
+                text = setup_prompts.prompt(mode, f"http://127.0.0.1:{self.server.server_address[1]}")
+                return self._send(200, {"for": mode, "text": text})
             except Exception as e:
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
         if path == "/api/publish":

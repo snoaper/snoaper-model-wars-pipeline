@@ -234,11 +234,14 @@ dialog.sdlg::backdrop{background:rgba(8,12,20,.55)}
 .serr:empty{display:none}
 .sfoot{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px}
 .pubopts{display:flex;flex-direction:column;gap:8px}
-.pubopt{display:flex;align-items:flex-start;gap:12px;padding:12px 14px;border:1px solid var(--border);border-radius:12px;cursor:pointer}
+.pubopt{display:flex;align-items:center;gap:8px;padding-right:12px;border:1px solid var(--border);border-radius:12px}
 .pubopt:has(input:checked){border-color:var(--accent);background:var(--tile)}
+.pubpick{flex:1;min-width:0;display:flex;align-items:flex-start;gap:12px;padding:12px 2px 12px 14px;cursor:pointer}
 .pubopt input{width:20px;height:20px;margin:1px 0 0;flex:none;accent-color:var(--accent)}
 .pubopt input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
-.pubopt span{display:flex;flex-direction:column;gap:3px;font-size:14px;font-weight:600}
+.pubpick span{display:flex;flex-direction:column;gap:3px;font-size:14px;font-weight:600}
+.pubprompt{flex:none;white-space:nowrap;min-height:34px;padding:0 12px;border-radius:10px;font-size:13px;font-weight:600}
+.pubhint:empty{display:none}
 .psteps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:0}
 .pstep{display:grid;grid-template-columns:34px 1fr;gap:12px;padding:14px 0;border-top:1px solid var(--line)}
 .pstep:first-child{border-top:0;padding-top:4px}
@@ -851,13 +854,16 @@ function signins() {
 
 function publishing() {
   const mode = SET.settings.publish || "off";
-  const opt = (v, title, note) => `<label class="pubopt"><input type="radio" name="publish" value="${v}" ${mode === v ? "checked" : ""}>
-    <span>${title}<small class="note">${note}</small></span></label>`;
+  const opt = (v, title, note) => `<div class="pubopt"><label class="pubpick"><input type="radio" name="publish" value="${v}" ${mode === v ? "checked" : ""}>
+    <span>${title}<small class="note">${note}</small></span></label>
+    <button type="button" class="plain pubprompt" data-sact="setup-prompt" data-mode="${v}" data-title="${title}" aria-label="Setup prompt for ${title}: copies it">Setup prompt</button></div>`;
   return `<div class="pubopts" role="radiogroup" aria-labelledby="pub-h">
       ${opt("off", "Keep results on this Mac", "Nothing is uploaded. Every run, its record and its game stay on this Mac.")}
       ${opt("cloudflare", "Publish to my own Cloudflare (free)", "Your own results page, on a free Cloudflare address. Four steps, below.")}
-      ${opt("site", "Publish to my own website", "For a website that already runs the pipeline's Worker, like snoaper.uk.")}
+      ${opt("site", "Publish to my own website", "For your own website on Cloudflare, the way snoaper.uk does it.")}
     </div>
+    <p class="note">Setup prompt copies full instructions for Claude Code, Codex or another coding agent to set that choice up on this Mac.</p>
+    <p class="note pubhint" id="pub-copied" role="status" aria-live="polite"></p>
     <div id="pub-more">${pubMore()}</div>`;
 }
 
@@ -1014,6 +1020,18 @@ $("settings").addEventListener("click", async (ev) => {
   const a = b.dataset.sact, err = $("set-err");
   if (err) err.textContent = "";
   if (a === "close") { $("settings").close(); return; }
+  if (a === "setup-prompt") {
+    const said = $("pub-copied");
+    try {
+      const r = await fetch("/api/setup-prompt?for=" + encodeURIComponent(b.dataset.mode), {cache: "no-store"});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.text) throw new Error(j.error || "HTTP " + r.status);
+      await copyText(j.text);
+      b.textContent = "Copied ✓"; setTimeout(() => { b.textContent = "Setup prompt"; }, 2500);
+      if (said) said.textContent = `The setup prompt for “${b.dataset.title}” is copied. Paste it into Claude Code, Codex or another coding agent.`;
+    } catch (e) { if (err) err.textContent = "Couldn't copy the setup prompt: " + e.message; }
+    return;
+  }
   if (a === "up-own" || a === "hf-own") { setMode[a.slice(0, 2)] = "own"; newFingerprint = null; redrawSignins(); const i = $(a === "up-own" ? "tok-up" : "tok-hf"); if (i) i.focus(); return; }
   if (a === "up-cancel" || a === "hf-cancel") { setMode[a.slice(0, 2)] = null; redrawSignins(); return; }
   if (a === "up-replace") { setMode.up = "replace"; redrawSignins(); return; }

@@ -72,6 +72,11 @@ see the desktop.
 Publishing is optional: by default every result stays on your Mac. To publish, open **Settings**, then under
 **Where results go** pick one.
 
+Beside each choice, **Setup prompt** copies full instructions for a coding agent (Claude Code, Codex or another) to
+set that choice up and check it. It's filled in with this Mac's pipeline folder and what's set now, never a token, a
+fingerprint or an account id. The words are in [docs/setup-prompts/](setup-prompts/), and
+`python3 tests/setup_prompts_test.py` checks that every file and command they name exists.
+
 **My own Cloudflare (free).** No website needed. Follow the four steps in the panel:
 
 1. **Install Node.** Cloudflare's setup tool, wrangler, runs on Node. The panel checks for it.
