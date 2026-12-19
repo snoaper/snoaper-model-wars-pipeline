@@ -453,7 +453,7 @@ function runControls() {
     ? `<button type="button" class="ctl" data-act="stop-after" data-v="off" data-key="sa" aria-pressed="true">${ICON.pause}Stopping after this run · Undo</button>`
     : `<button type="button" class="ctl" data-act="stop-after" data-v="on" data-key="sa" aria-pressed="false">${ICON.pause}Stop after this run</button>`;
   h += confirmStop
-    ? `<span class="stopask" role="group" aria-label="Emergency stop">Stop now? This run is thrown away and its job goes back in the queue.
+    ? `<span class="stopask" role="group" aria-label="Emergency stop">Stop now? This run is thrown away and its job goes to History, where Retry puts it first in line.
         <button type="button" class="ctl danger solid" data-act="estop-yes" data-key="esy">${ICON.stop}Stop now</button>
         <button type="button" class="ctl" data-act="estop-no" data-key="esn">Cancel</button></span>`
     : `<button type="button" class="ctl danger" data-act="estop-ask" data-key="es">${ICON.stop}Emergency stop</button>`;
@@ -1301,10 +1301,10 @@ document.addEventListener("click", async (ev) => {
   b.setAttribute("aria-busy", "true");
   try {
     if (act === "move") await post(`/api/jobs/${b.dataset.id}/move`, {where: b.dataset.v});
-    if (act === "retry") { await post(`/api/jobs/${b.dataset.id}/retry`, {}); toast(`Job #${b.dataset.id} is back in the queue, at the top`); }
+    if (act === "retry") { await post(`/api/jobs/${b.dataset.id}/retry`, {}); toast(`Job #${b.dataset.id} is back in the queue, first in line`); }
     if (act === "run") { await post("/api/worker/start", {}); toast("Started: the pipeline is working through the queue"); }
     if (act === "stop-after") { const on = b.dataset.v === "on"; await post("/api/worker/stop-after", {on}); toast(on ? "It will stop once this run has finished and been sent" : "It will carry on after this run"); }
-    if (act === "estop-yes") { toast("Stopping now…"); const r = await post("/api/worker/emergency-stop", {}); confirmStop = false; toast((r.jobs_back || []).length ? `Stopped. Job #${r.jobs_back[0]} is back in the queue` : "Stopped"); }
+    if (act === "estop-yes") { toast("Stopping now…"); const r = await post("/api/worker/emergency-stop", {}); confirmStop = false; toast((r.jobs_stopped || []).length ? `Stopped. Job #${r.jobs_stopped[0]} is in History: Retry puts it first in line` : "Stopped"); }
     if (act === "del-yes") { await post("/api/models/delete", {engine: b.dataset.engine, id: b.dataset.id}); confirmDel = null; toast("Deleted " + b.dataset.id); }
   } catch (e) {
     toast(e.message);

@@ -62,7 +62,7 @@ Lists the jobs that are queued, waiting, running, held or blocked, with the reas
 ./mw retry 12
 ```
 
-Puts a job back in the queue: one that's done, held, blocked or failed.
+Puts a job back in the queue: one that's done, held, blocked, failed or stopped. It gets fresh attempts and its round's current wording.
 
 ```bash
 ./mw worker
@@ -246,9 +246,9 @@ Open **Snoaper Model Wars Pipeline** from ~/Applications (or run `./mw dashboard
 
 What it shows, all live from the queue, the ledger and the running job:
 - the controls, beside "Upload connected":
-  - **Start** starts the pipeline now: the same `mw daily` the 06:00 schedule runs (prompts synced, new models found, then the queue run job after job), kept awake, and it carries on if you close the app.
+  - **Start** runs the queue now (`mw worker`): it takes the next job, then the one after, kept awake, and it carries on if you close the app. Syncing prompts and finding new models stay with the 06:00 daily run.
   - **Stop after this run** lets the running job finish (checks, wipe, upload) and stops before the next one; press it again (Undo) to carry on. The next morning's run starts as usual.
-  - **Emergency stop** asks first, then stops the run now: everything it started is stopped, its sandbox deleted, its partial work set aside in `data/interrupted/` and never sent, the engines unloaded, and its job put back in the queue without using up an attempt. The Arena shows "Stopped · emergency stop". Esc cancels the question.
+  - **Emergency stop** asks first, then stops the run now: everything it started is stopped, its sandbox deleted, its partial work set aside in `data/interrupted/` and never sent, the engines unloaded, and its job put in History as **Stopped**, without using up an attempt. Retry there puts it first in line; Start carries on with the next job in the queue. The steps and the Arena clear. Esc cancels the question.
   - While it runs the bar shows "Running" (or "Single run going" for a `mw run` started by hand).
 - the build milestones;
 - the queue: the running job pinned at the top with whether it's active or quiet (and how long until the 20-minute stop), then the waiting jobs with move-to-top, up, down and bottom buttons, whether each model is on this Mac, the memory it needs, and a context window picker for Ollama jobs;

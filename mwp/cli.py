@@ -258,7 +258,7 @@ def cmd_queue(a):
         for ev in queue.events(a.job):
             print(f"  {ev['at']}  {ev['event']}" + (f": {ev['detail']}" if ev["detail"] else ""))
         return 0
-    rows = queue.jobs(None if a.all else ["queued", "waiting", "running", "held", "blocked"], limit=a.limit)
+    rows = queue.jobs(None if a.all else ["queued", "waiting", "running", "held", "blocked", "stopped"], limit=a.limit)
     if not rows:
         print("the queue is empty" + ("" if a.all else " (mw queue --all shows finished jobs)"))
         return 0

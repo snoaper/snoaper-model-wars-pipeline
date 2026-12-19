@@ -446,7 +446,8 @@ def status():
 
 
 def start_from_button():
-    """The dashboard's Run button: start what the 06:00 schedule runs (mw daily), kept awake, now."""
+    """The dashboard's Start button: run the queue now (mw worker), the next job first, kept awake. Syncing prompts
+    and finding new models stay with the 06:00 daily run (decided 19 December 2026: Start just takes the next job)."""
     st = status()
     if st["running"]:
         return False, "the pipeline is already running"
@@ -456,7 +457,7 @@ def start_from_button():
     env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_GB.UTF-8", "HOME": os.environ.get("HOME", ""),
            **{k: v for k, v in os.environ.items() if k.startswith("MWP_")},   # e.g. a test's own data folder
            "MWP_LAUNCHED_BY": "the dashboard's Start button"}
-    p = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-s", sys.executable, "-I", str(config.PROJECT / "mw"), "daily"],
+    p = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-s", sys.executable, "-I", str(config.PROJECT / "mw"), "worker"],
                          cwd=str(config.PROJECT), stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT,
                          env=env, start_new_session=True)
     logf.close()
@@ -477,8 +478,9 @@ def set_stop_after(on):
 
 def emergency_stop(log=stamp):
     """Stop the running pipeline now: the worker and everything under it, then the same clean-up as after a crash
-    (its sandbox deleted, engines unloaded, its partial bundle set aside). Its job goes back in the queue without
-    using up an attempt, and nothing from the run is sent."""
+    (its sandbox deleted, engines unloaded, its partial bundle set aside). Nothing from the run is sent. Its job goes
+    to History as stopped, without using up an attempt: Retry there puts it back first in line (decided 19 December
+    2026: the stopped run shouldn't quietly start again on the next Start)."""
     st = status()
     if not st["running"]:
         return False, "nothing is running"
@@ -528,10 +530,11 @@ def emergency_stop(log=stamp):
     back = rec.get("jobs_requeued", []) + rec.get("jobs_failed", [])
     for jid in back:
         j = queue.get(jid)
-        queue.update(jid, event="stopped", note="emergency stop", status="queued", worker_pid=None,
-                     attempts=max(0, (j["attempts"] if j else 1) - 1),
-                     detail="stopped by the emergency stop; back in the queue")
-    live.mark_ended("stopped", "Emergency stop: the run was stopped, nothing was sent, and its job is back in the queue")
-    log(f"emergency stop: stopped {len(found)} processes; jobs back in the queue: {back}")
-    notify("Emergency stop: the pipeline stopped" + (f"; job #{back[0]} is back in the queue." if back else "."))
-    return True, {"processes_stopped": len(found), "jobs_back": back}
+        queue.finish(jid, "stopped", "stopped with the emergency stop; nothing was sent. Retry puts it first in line",
+                     worker_pid=None, attempts=max(0, (j["attempts"] if j else 1) - 1))
+    live.mark_ended("stopped", "Emergency stop: the run was stopped and nothing was sent. Its job is in History, "
+                               "where Retry puts it first in line")
+    log(f"emergency stop: stopped {len(found)} processes; jobs stopped and put in History: {back}")
+    notify("Emergency stop: the pipeline stopped" + (f"; job #{back[0]} is in History (Retry puts it first in line)."
+                                                     if back else "."))
+    return True, {"processes_stopped": len(found), "jobs_stopped": back}

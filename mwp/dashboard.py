@@ -6,9 +6,9 @@
   POST /api/jobs/<id>/context   {"tokens": 65536}                  (Ollama jobs only)
   POST /api/jobs/<id>/retry     put a finished job back at the top of the queue
   POST /api/models/delete       {"engine": "ollama" | "exo", "id": "..."}
-  POST /api/worker/start        the Run button: start mw daily now
+  POST /api/worker/start        the Start button: run the queue now (mw worker), the next job first
   POST /api/worker/stop-after   {"on": true | false}: finish the running job, then stop
-  POST /api/worker/emergency-stop   stop now; the job goes back in the queue
+  POST /api/worker/emergency-stop   stop now; the job goes to History as stopped, and Retry puts it first in line
 
 Every action needs the header X-MWP-Dashboard: 1 and a JSON body, so no other web page can trigger one, and the
 server answers only requests addressed to 127.0.0.1 or localhost on its own port.
@@ -563,7 +563,7 @@ def models_list():
             continue   # the pipeline's own test task, not a round
         st = j["status"]
         bucket = "waiting" if st in queue.READY else "running" if st == "running" else "done" if st == "done" else \
-            "failed" if st in ("failed", "blocked", "held", "stalled") else None
+            "failed" if st in ("failed", "blocked", "held", "stalled", "stopped") else None
         if bucket:
             row[bucket] += 1
         row["released"] = row["released"] or j["released"]
@@ -629,7 +629,7 @@ def history(titles, ledger):
             return "Test", "grey"
         return "Done", "grey"
 
-    for j in queue.jobs(("done", "failed", "held", "blocked"), limit=60):
+    for j in queue.jobs(("done", "failed", "held", "blocked", "stopped"), limit=60):
         v = job_view(j, titles)
         run_id = j["run_id"]
         seen.add(run_id)
@@ -639,14 +639,16 @@ def history(titles, ledger):
             chip, tone = sent_state(j["upload"], receipt)
             note = None if tone in ("green", "grey") else j["upload"]
         else:
-            chip, tone = {"failed": ("Failed", "red"), "held": ("Held", "amber"), "blocked": ("Blocked", "amber")}[j["status"]]
+            chip, tone = {"failed": ("Failed", "red"), "held": ("Held", "amber"), "blocked": ("Blocked", "amber"),
+                          "stopped": ("Stopped", "grey")}[j["status"]]
             note = j["detail"]
         out.append({
             "job_id": j["id"], "run_id": run_id, "when": when(j["finished_at"]), "t": sort_key(j["finished_at"]),
             "title": _title(receipt, f),
             "model": v["model"], "effort": v["effort"], "context_label": v["context_label"], "engine": v["engine"],
             "round_title": v["round_title"], "chip": chip, "tone": tone, "note": note,
-            "play_url": (receipt or {}).get("play_url"), "can_retry": j["status"] in ("failed", "held", "blocked"),
+            "play_url": (receipt or {}).get("play_url"),
+            "can_retry": j["status"] in ("failed", "held", "blocked", "stopped"),
             "tokens": (f.get("tokens") or {}).get("total"), "cost_usd": f.get("cost_usd"),
             "figures": six(run_id, f) if run_id else None,
         })
@@ -878,6 +880,8 @@ def running_view(titles):
     job = job_view(run[0], titles) if run else None
     if job and lv.get("job_id") not in (None, job["id"]):
         lv = {}
+    if not job and lv.get("outcome") == "stopped":
+        lv = {}   # an emergency stop clears the steps and the Arena: the stopped job is in History
     arena = None
     if lv:
         eng = lv.get("engine") or {}

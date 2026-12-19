@@ -175,6 +175,10 @@ python3 tests/stopped_run_test.py
 ```
 
 ```bash
+python3 tests/stop_and_start_test.py
+```
+
+```bash
 /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/worker_test.mjs
 ```
 
