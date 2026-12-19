@@ -8,7 +8,8 @@ import time
 import uuid
 from pathlib import Path
 
-from . import codex, config, listing, live, package, pricing, sandbox, telemetry
+from . import claude_code, codex, config, listing, live, package, pricing, sandbox, telemetry
+from .egress import EgressGate
 from .engines import EngineError, route
 from .proxy import EngineProxy
 
@@ -61,6 +62,39 @@ def cross_check(tokens, cross, finished):
     return filled, {"engine_reported": cross, "matches": None, "note": f"nothing to compare: {STOPPED_NOTE}"}
 
 
+AUTH_TEXT = re.compile(r"failed to authenticate|invalid bearer|401\b|unauthori[sz]ed|token (has )?expired|"
+                       r"not logged in|please (log|sign) ?in|login required|invalid_grant", re.I)
+
+
+def sign_in_refused(text):
+    """The provider refused the sign-in (expired or signed out): the message, or None."""
+    text = str(text or "")
+    return text[:300] if AUTH_TEXT.search(text) and not LIMIT_TEXT.search(text) else None
+
+
+LIMIT_TEXT = re.compile(r"usage limit|rate limit|hit your limit|limit reached|out of (extra )?usage|quota", re.I)
+
+
+def plan_limit(text, now=None):
+    """Whether a frontier run stopped because the plan's usage limit was reached, and when it resets: {hit, resets_at,
+    message}, or None. The reset time is read from the message where it says (a Unix time after "|", or "try again
+    in 2 hours 5 minutes"), else an hour from now."""
+    text = str(text or "")
+    if not LIMIT_TEXT.search(text):
+        return None
+    now = now or time.time()
+    resets = None
+    m = re.search(r"\|(\d{10})\b", text)
+    if m:
+        resets = int(m.group(1))
+    else:
+        m = re.search(r"\bin\s+(?:(\d+)\s*h(?:ours?)?)?\s*(?:(\d+)\s*m(?:in(?:ute)?s?)?)?\b", text, re.I)
+        if m and (m.group(1) or m.group(2)):
+            resets = now + int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60
+    return {"hit": True, "resets_at": resets or now + 3600, "resets_read_from_message": bool(resets),
+            "message": text[:300]}
+
+
 def stage_inputs(meta, workspace):
     """Copy the round's starter files (prompts.py fetched them from the site) into the workspace before the model
     starts. Returns {name: sha256}, so the files the model made can be told apart from the ones it was given."""
@@ -101,14 +135,20 @@ def preflight(model_id, effort, engine="auto", log=print, context=None):
         eng, model_id, routing = route(model_id, engine)
     except EngineError as e:
         raise RunBlocked(str(e))
+    hosted = getattr(eng, "HOSTED", False)
     if eng.NAME == "ollama":
         eng.use_context(context)  # exo takes its context from the model, so a job's context only applies to Ollama
-    if not eng.is_up():
+    if not hosted and not eng.is_up():
         log(f"starting {eng.NAME} …")
         eng.start()
-    model = eng.describe(model_id)
+    try:
+        model = eng.describe(model_id)
+    except EngineError as e:
+        raise RunBlocked(str(e))
     model_id = model["id"]
     if not model.get("known"):
+        if hosted:
+            raise RunBlocked(f"{eng.info['cli']} doesn't offer {model_id} on your {eng.info['name']} plan")
         raise RunBlocked(f"{eng.NAME} doesn't have {model_id}; run: mw model pull {model_id}")
     if not model.get("downloaded"):
         raise RunBlocked(f"{model_id} isn't downloaded yet; run: mw model pull {model_id}")
@@ -116,6 +156,9 @@ def preflight(model_id, effort, engine="auto", log=print, context=None):
     if effort not in efforts:
         raise RunBlocked(f"effort '{effort}' isn't offered for {model_id} on {eng.NAME}; choose from {efforts}")
     model_gb, basis = eng.memory_needed_gb(model)
+    if hosted:   # nothing is loaded here: the model runs on the provider's servers
+        return {"engine": eng, "model_id": model_id, "routing": routing, "model": model, "efforts": efforts,
+                "free_gb": eng.free_memory_gb(), "need_gb": 0, "need_basis": basis, "hosted": True}
     need_gb = round(model_gb + config.MEMORY_HEADROOM_GB, 1)
     return {"engine": eng, "model_id": model_id, "routing": routing, "model": model, "efforts": efforts,
             "free_gb": eng.free_memory_gb(), "need_gb": need_gb,
@@ -129,6 +172,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
     config.ensure_dirs()
     pre = preflight(model_id, effort, engine, log=log, context=context)
     eng, model_id, routing, model, efforts = pre["engine"], pre["model_id"], pre["routing"], pre["model"], pre["efforts"]
+    hosted = bool(pre.get("hosted"))
     prompt_meta, task = load_prompt(prompt_path)
     prompt_kind = prompt_meta.get("kind", "benchmark")
     if prompt_meta["internet"]:
@@ -140,7 +184,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
     # The sandbox folder has a neutral name so the model can't tell from its path what it is or what else ran.
     run_dir = config.RUN_ROOT / uuid.uuid4().hex[:12]
     workspace = run_dir / "workspace"
-    for sub in ("workspace", "home", "codex-home", "tmp"):
+    for sub in ("workspace", "home", "codex-home", "tmp") + (("claude-config",) if eng.NAME == "claude" else ()):
         (run_dir / sub).mkdir(parents=True, exist_ok=True)
     bundle = config.OUTBOX / run_id
     bundle.mkdir(parents=True)
@@ -176,9 +220,12 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         except Exception:
             live.step("loaded")
 
-        entry = codex.model_entry(model_id, model["name"], placement.get("context_length") or model["context_length"],
-                                  efforts)
-        codex.write_home(run_dir, model_id, effort, entry)
+        if eng.NAME == "chatgpt":
+            codex.write_home_chatgpt(run_dir, model_id, effort)
+        elif not hosted:
+            entry = codex.model_entry(model_id, model["name"], placement.get("context_length") or model["context_length"],
+                                      efforts)
+            codex.write_home(run_dir, model_id, effort, entry)
         # Every run is sent its task, then the pipeline's hidden instructions (compose_prompt). A prompt synced from the
         # site keeps only its task: the boundary paragraph the site's prompts carried is dropped there and sent once,
         # in the instructions. The run is listed by matching its task with the round's task.
@@ -189,14 +236,27 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         prompt_text = compose_prompt(task, os.path.realpath(workspace), isolation_block=with_block, inputs=list(staged))
         (bundle / "prompt.txt").write_text(prompt_text)
         prompt_sha = package.sha256_file(bundle / "prompt.txt")
-        profile_path = sandbox.write_profile(run_dir)
+        harness_app = None
+        if eng.NAME == "claude":
+            from . import frontier
+            harness_app = next(p for p in frontier.claude_bin().parents if p.suffix == ".app")
+        profile_path = sandbox.write_profile(run_dir, harness=[harness_app] if harness_app else ())
         sandbox.prepare_home(run_dir)
 
-        proxy = EngineProxy(eng.API, config.PROXY_PORT, model_id, bundle / "requests.jsonl",
-                            bundle / "first-request.json").start()
+        counter = None
+        if hosted:
+            from .engines.hosted import HOSTS
+            # The gate: the run reaches its provider's hosts and nothing else (egress.py).
+            proxy = EgressGate(config.PROXY_PORT, HOSTS[eng.NAME], bundle / "connections.jsonl").start()
+            gate_host = next(h for h in HOSTS[eng.NAME] if not h.startswith("."))
+            counter = claude_code.Counter() if eng.NAME == "claude" else NoCounts(proxy)
+        else:
+            proxy = EngineProxy(eng.API, config.PROXY_PORT, model_id, bundle / "requests.jsonl",
+                                bundle / "first-request.json").start()
+            gate_host = None
         try:
             live.step("sandbox")
-            passed, checks = sandbox.selftest(run_dir, check_proxy=True)
+            passed, checks = sandbox.selftest(run_dir, check_proxy=not hosted, gate_host=gate_host)
             record["isolation"] = {
                 "method": "macOS Seatbelt sandbox (sandbox-exec), deny by default",
                 "selftest_passed": passed, "checks": checks,
@@ -205,46 +265,74 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             setup_s = round(time.time() - t_setup0, 2)
             if not passed:
                 raise RunBlocked("the isolation self-test failed; see isolation.checks in run.json")
-            log(f"isolation self-test passed ({len(checks)} checks). Running Codex at effort '{effort}' …")
+            log(f"isolation self-test passed ({len(checks)} checks). Running "
+                f"{'Claude Code' if eng.NAME == 'claude' else 'Codex'} at effort '{effort}' …")
             live.step("building", sandbox_checks=len(checks), building_started=time.time())
-            live.watch(proxy, eng.NAME, model.get("storage_gb"),
-                       lambda usage: pricing.cost(model.get("base_model"), model_id, usage))
-            result = codex.run(run_dir, prompt_text, timeout_min * 60 if timeout_min else None, bundle / "events.jsonl",
-                               run_dir / "final-message.txt", bundle / "codex-stderr.log",
-                               idle_s=config.IDLE_STOP_MIN * 60, activity=lambda: proxy.last_activity)
+            live.watch(counter or proxy, eng.NAME, model.get("storage_gb"),
+                       lambda usage: pricing.cost(model.get("base_model"), model_id, usage, hosted=hosted))
+            limit_s = timeout_min * 60 if timeout_min else None
+            if eng.NAME == "claude":
+                result = claude_code.run(run_dir, prompt_text, model_id, effort, config.PROXY_PORT, limit_s,
+                                         bundle / "events.jsonl", run_dir / "final-message.txt",
+                                         bundle / "claude-stderr.log", idle_s=config.IDLE_STOP_MIN * 60,
+                                         activity=lambda: proxy.last_activity, counter=counter)
+            else:
+                gate_env = ({"HTTPS_PROXY": f"http://127.0.0.1:{config.PROXY_PORT}",
+                             "https_proxy": f"http://127.0.0.1:{config.PROXY_PORT}",
+                             "NO_PROXY": "localhost,127.0.0.1", "no_proxy": "localhost,127.0.0.1"} if hosted else None)
+                result = codex.run(run_dir, prompt_text, limit_s, bundle / "events.jsonl",
+                                   run_dir / "final-message.txt", bundle / "codex-stderr.log",
+                                   idle_s=config.IDLE_STOP_MIN * 60, activity=lambda: proxy.last_activity,
+                                   extra_env=gate_env)
         finally:
             live.stop_watching()
             proxy.stop()
+            if eng.NAME == "chatgpt":
+                # Keep a refreshed sign-in, then take the run's copy away now, whatever happens to the sandbox.
+                try:
+                    codex.keep_refreshed_sign_in(run_dir)
+                finally:
+                    (run_dir / "codex-home" / "auth.json").unlink(missing_ok=True)
 
         final = run_dir / "final-message.txt"
         (bundle / "final-message.txt").write_text(final.read_text() if final.exists() else "")
         shutil.copy(profile_path, bundle / "sandbox.sb")
 
-        usage = ((result["turn_completed"] or {}).get("usage")) or {}
-        tokens = {
-            "input": usage.get("input_tokens"),
-            "cached_input": usage.get("cached_input_tokens"),
-            "cache_write": usage.get("cache_write_input_tokens", 0),
-            "output": usage.get("output_tokens"),
-            "reasoning_output": usage.get("reasoning_output_tokens"),
-            "source": "Codex turn.completed usage",
-        }
-        if not eng.REPORTS_REASONING_TOKENS:
-            tokens["reasoning_output"] = None
-            tokens["reasoning_output_note"] = (f"{eng.NAME} {eng.version()} doesn't report reasoning tokens separately; "
-                                               "they're included in the output tokens")
-        if tokens["input"] is not None and tokens["output"] is not None:
-            tokens["total"] = tokens["input"] + tokens["output"]
+        if eng.NAME == "claude":
+            tokens, engine_sum = claude_tokens(result, counter, effort)
+            record["isolation"]["first_request_cached_tokens"] = None
+            record["token_cross_check"] = None   # nothing on this Mac counted the tokens: Claude Code's report stands
         else:
-            tokens["total"] = None
-        engine_sum = proxy.summary()
-        # A fresh engine has nothing cached, so a run's first request must report no cached input. Anything else
-        # means something carried over from an earlier run.
-        first = next((r for r in proxy.records if r.get("path") == "/v1/responses" and r.get("usage")), None)
-        record["isolation"]["first_request_cached_tokens"] = (
-            ((first["usage"].get("input_tokens_details") or {}).get("cached_tokens") or 0) if first else None)
-        cross = {k: engine_sum[k] for k in ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")}
-        tokens, record["token_cross_check"] = cross_check(tokens, cross, bool(result["turn_completed"]))
+            usage = ((result["turn_completed"] or {}).get("usage")) or {}
+            tokens = {
+                "input": usage.get("input_tokens"),
+                "cached_input": usage.get("cached_input_tokens"),
+                "cache_write": usage.get("cache_write_input_tokens", 0),
+                "output": usage.get("output_tokens"),
+                "reasoning_output": usage.get("reasoning_output_tokens"),
+                "source": "Codex turn.completed usage",
+            }
+            if not eng.REPORTS_REASONING_TOKENS:
+                tokens["reasoning_output"] = None
+                tokens["reasoning_output_note"] = (f"{eng.NAME} {eng.version()} doesn't report reasoning tokens separately; "
+                                                   "they're included in the output tokens")
+            if tokens["input"] is not None and tokens["output"] is not None:
+                tokens["total"] = tokens["input"] + tokens["output"]
+            else:
+                tokens["total"] = None
+            engine_sum = proxy.summary() if not hosted else hosted_summary(proxy, effort)
+            # A fresh engine has nothing cached, so a run's first request must report no cached input. Anything else
+            # means something carried over from an earlier run.
+            first = next((r for r in getattr(proxy, "records", []) if r.get("path") == "/v1/responses" and r.get("usage")), None)
+            record["isolation"]["first_request_cached_tokens"] = (
+                ((first["usage"].get("input_tokens_details") or {}).get("cached_tokens") or 0) if first else None)
+            if hosted:   # ChatGPT: OpenAI's servers did the counting; Codex's report is the only one there is
+                record["token_cross_check"] = None
+                tokens["source"] = "Codex turn.completed usage (the model ran on OpenAI's servers)"
+            else:
+                cross = {k: engine_sum[k] for k in ("input_tokens", "cached_input_tokens", "output_tokens",
+                                                    "reasoning_output_tokens")}
+                tokens, record["token_cross_check"] = cross_check(tokens, cross, bool(result["turn_completed"]))
 
         if result["timed_out"] and result["stopped_for"] == "no activity":
             status, detail = "stalled", f"stopped after {config.IDLE_STOP_MIN:g} minutes with no activity"
@@ -252,16 +340,36 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             status, detail = "timeout", f"stopped at its {timeout_min}-minute limit"
         elif result["turn_completed"] and result["exit_code"] == 0:
             status, detail = "complete", None
+        elif eng.NAME == "claude":
+            status = "failed"
+            ev = result.get("result_event") or {}
+            detail = (str(ev.get("result") or "").strip()[:300] or ev.get("subtype")
+                      or f"Claude Code exited {result['exit_code']}")
         else:
             status = "failed"
             detail = ((result["turn_failed"] or {}).get("error") or {}).get("message") or f"Codex exited {result['exit_code']}"
+        if hosted and status == "failed":
+            stderr_tail = ""
+            for name in ("claude-stderr.log", "codex-stderr.log"):
+                if (bundle / name).exists():
+                    stderr_tail = (bundle / name).read_text()[-2000:]
+            said = f"{detail}\n{stderr_tail}" if detail else stderr_tail
+            record["plan_limit"] = plan_limit(said)
+            record["sign_in_refused"] = sign_in_refused(said)
 
-        stderr_text = (bundle / "codex-stderr.log").read_text()
+        stderr_text = (bundle / ("claude-stderr.log" if eng.NAME == "claude" else "codex-stderr.log")).read_text()
         files = package.snapshot(workspace)
         made = [f for f in files if staged.get(f["path"]) is None or staged[f["path"]] != f.get("sha256")]
         if status == "complete" and not made and prompt_kind != "test":
             status, detail = "failed", (no_build_reason(bundle / "final-message.txt") if not staged
                                         else "the model left the starter files as they were and made nothing")
+        leaks = scan_for_sign_ins(workspace, files, bundle, shapes=hosted)
+        if leaks:
+            # A sign-in in the build or the run's own files: the run fails, those files go, and nothing is sent.
+            record["sign_in_found"] = leaks
+            status, detail = "failed", ("a sign-in token turned up in " + ", ".join(sorted({l["file"] for l in leaks}))
+                                        + "; those files were deleted and nothing was sent")
+            files, made = [], []
         zip_info = package.make_zip(workspace, bundle / "source.zip", files) if files else None
         entry_file = package.entry_page([f["path"] for f in files])
 
@@ -275,10 +383,11 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                        "task": task, "sha256": prompt_sha, "task_sha256": listing.task_sha(task),
                        "source_file": str(prompt_source or prompt_path)},
             "model": {k: v for k, v in model.items() if k not in ("known", "downloaded", "efforts")},
-            "effort": {"requested": effort, "offered": efforts, "sent": engine_sum["efforts_sent"],
-                       "verified": engine_sum["efforts_sent"] == [effort]},
-            "harness": {"name": "Codex CLI", "version": codex.version(), "command": "codex exec --ephemeral --json",
-                        "tools_offered": engine_sum["tools_offered"], "features_disabled": codex.DISABLED_FEATURES},
+            "effort": ({"requested": effort, "offered": efforts, "sent": engine_sum["efforts_sent"],
+                        "verified": engine_sum["efforts_sent"] == [effort]} if not hosted else
+                       {"requested": effort, "offered": efforts, "sent": engine_sum["efforts_sent"], "verified": None,
+                        "verified_note": engine_sum["effort_note"]}),
+            "harness": harness_record(eng, engine_sum, result),
             "engine": {**eng.record(placement, model), "routing": routing},
             "machine": telemetry.machine(),
             "timing": {"submitted_at": iso(result["t_submit"]),
@@ -292,15 +401,21 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             "tokens": tokens,
             "cost": pricing.cost(model.get("base_model"), model_id,
                                  {"input_tokens": tokens["input"] or 0, "cached_input_tokens": tokens["cached_input"] or 0,
-                                  "output_tokens": tokens["output"] or 0}),
+                                  "cache_write_tokens": tokens.get("cache_write") or 0,
+                                  "output_tokens": tokens["output"] or 0}, hosted=hosted),
             "requests": {"count": engine_sum["requests"], "failed": engine_sum["failed_requests"],
                          "rejected_by_proxy": engine_sum["rejected"]},
+            **({"network": proxy.summary()} if hosted else {}),
             "codex": {"exit_code": result["exit_code"], "stream_errors": result["errors"],
                       "tool_call_errors": stderr_text.count("codex_core::tools::router: error")},
             "build": {"files": files, "file_count": len(files),
                       "total_bytes": sum(f.get("bytes", 0) for f in files), "zip": zip_info, "entry_file": entry_file},
         })
         record["isolation"]["setup_note"] = "self-test ran inside this run's sandbox just before the prompt"
+        if hosted:
+            record["isolation"]["network_note"] = (
+                f"the run could reach only {', '.join(proxy.hosts)} (port 443), through the pipeline's gate; "
+                "it never saw what was sent, only where to and how much")
     except RunBlocked as e:
         record.update({"status": "blocked", "status_detail": str(e)})
         raise
@@ -346,6 +461,92 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                                 "zip_sha256": ((record.get("build") or {}).get("zip") or {}).get("sha256"),
                                 "at": iso(time.time()), **ledger_facts(record)}) + "\n")
     return record, bundle
+
+
+def scan_for_sign_ins(workspace, files, bundle, shapes=False):
+    """Look for a frontier sign-in in the build (workspace files) and in the run's own files (its events, logs and
+    prompt), before anything is zipped or kept. Bundle files that hold one are deleted at once. Returns what was found,
+    by file name only. shapes: also anything shaped like a sign-in (for runs that had one to hand)."""
+    from . import frontier
+    blobs = {}
+    for f in files:
+        try:
+            blobs["build: " + f["path"]] = (Path(workspace) / f["path"]).read_bytes()
+        except OSError:
+            pass
+    for p in Path(bundle).iterdir():
+        if p.is_file():
+            blobs[p.name] = p.read_bytes()
+    found = frontier.find_secrets(blobs, shapes=shapes)
+    for item in found:
+        if not item["file"].startswith("build: "):
+            (Path(bundle) / item["file"]).unlink(missing_ok=True)
+    return found
+
+
+class NoCounts:
+    """Live figures for a ChatGPT run: Codex reports tokens only when the turn finishes, so there's nothing to count
+    while it runs; activity is the gate's last byte from OpenAI."""
+
+    def __init__(self, gate):
+        self.gate = gate
+
+    @property
+    def last_activity(self):
+        return self.gate.last_activity
+
+    def live(self):
+        return {"input": None, "output": None, "total": None, "cached_input": None, "speed_now": None,
+                "speed_lowest": None, "speed_highest": None, "streaming": False, "requests": None}
+
+
+def hosted_summary(gate, effort):
+    return {"requests": None, "failed_requests": None, "rejected": list(gate.refused), "efforts_sent": [effort],
+            "tools_offered": ["shell", "apply_patch", "view_image"],
+            "effort_note": (f"sent to Codex as model_reasoning_effort = \"{effort}\"; OpenAI's servers don't report "
+                            "back the effort they used, and the gate can't read the encrypted requests")}
+
+
+def claude_tokens(result, counter, effort):
+    """Tokens for a Claude run: Claude Code's totals when it finished; if it was stopped first, the sum of each
+    reply's own usage so far."""
+    ev = result.get("result_event") or {}
+    tokens = dict(claude_code.tokens_from(ev.get("usage") or {}), reasoning_output=None,
+                  reasoning_output_note="Claude Code doesn't report thinking tokens separately; they're in the output",
+                  source="Claude Code's result usage")
+    if ev.get("modelUsage"):
+        tokens["by_model"] = ev["modelUsage"]
+    if tokens["input"] is None:
+        lv = counter.live()
+        if lv["requests"]:
+            tokens.update(input=lv["input"], cached_input=lv["cached_input"], cache_write=lv["cache_write"],
+                          output=lv["output"], total=lv["total"],
+                          source="the sum of each reply's usage: Claude Code was stopped before it reported its totals")
+    init = result.get("init") or {}
+    summary = {"requests": counter.live()["requests"], "failed_requests": None, "rejected": [],
+               "efforts_sent": [effort], "tools_offered": init.get("tools") or claude_code.TOOLS.split(","),
+               "effort_note": (f"sent to Claude Code as --effort {effort}"
+                               + (f"; it reported effort {init['effort']}" if init.get("effort") else
+                                  "; Claude Code doesn't report back the effort it used"))}
+    if init.get("effort") == effort:
+        summary["effort_note"] = f"sent as --effort {effort}, and Claude Code reported running at {effort}"
+    return tokens, summary
+
+
+def harness_record(eng, engine_sum, result):
+    if eng.NAME == "claude":
+        from . import frontier
+        init = result.get("init") or {}
+        return {"name": "Claude Code", "version": frontier.cli_version("claude"),
+                "command": "claude -p --output-format stream-json (no saved session, no MCP, no settings files)",
+                "tools_offered": engine_sum["tools_offered"], "model_reported": init.get("model"),
+                "sign_in": "your Claude subscription (Claude Code setup-token)",
+                "turns": (result.get("result_event") or {}).get("num_turns")}
+    out = {"name": "Codex CLI", "version": codex.version(), "command": "codex exec --ephemeral --json",
+           "tools_offered": engine_sum["tools_offered"], "features_disabled": codex.DISABLED_FEATURES}
+    if eng.NAME == "chatgpt":
+        out["sign_in"] = "your ChatGPT subscription (Codex sign-in with ChatGPT)"
+    return out
 
 
 TEXT_TOOL_CALL = re.compile(r"<func>|</func>|\[TOOL_CALLS\]|<tool_call>|\"name\"\s*:\s*\"exec_command\"")

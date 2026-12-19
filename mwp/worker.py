@@ -239,6 +239,25 @@ def run_one(job, q, log=stamp):
         prompt_file.unlink(missing_ok=True)
 
     v, purge = record["validation"], record.get("purge") or {}
+    limit = record.get("plan_limit")
+    if record.get("sign_in_refused") and not limit and purge.get("done") and record["status"] != "complete":
+        # The provider refused the sign-in (it expired, or was signed out): not the model's fault. This plan's jobs
+        # wait, and are tried again every 6 hours, until it's signed in again under Settings.
+        limit = {"resets_at": time.time() + 6 * 3600, "message": record["sign_in_refused"], "sign_in": True}
+    if limit and purge.get("done") and record["status"] != "complete":
+        # The subscription's usage limit, not the model: this job and the engine's other jobs wait until it resets,
+        # without using up an attempt. The run's record stays in data/not-sent; nothing was sent.
+        until = float(limit["resets_at"])
+        when = dt.datetime.fromtimestamp(until).strftime("%H:%M on %-d %B")
+        reason = (f"{job['engine']} refused its sign-in: sign in again under Settings > Sign-ins (tried again at {when})"
+                  if limit.get("sign_in") else f"the {job['engine']} plan's usage limit was reached; waiting until {when}")
+        queue.update(job["id"], event="plan limit", note=limit.get("message"), status="waiting", not_before=until,
+                     attempts=max(0, attempt - 1), worker_pid=None, detail=reason)
+        held = hold_engine(job["engine"], until, reason, skip=job["id"])
+        live.end("waiting", reason, job_id=job["id"])
+        notify(f"Job #{job['id']}: {reason}" + (f" ({held} more {job['engine']} jobs wait too)" if held else ""))
+        log(f"job #{job['id']}: {reason}; {held} other {job['engine']} jobs wait too")
+        return "waiting"
     if v["passed"] and purge.get("done") and record["status"] != "complete" and job["prompt_kind"] != "test":
         # Only complete runs are sent. One try: it isn't put back in the queue; `mw retry` does that.
         why = record.get("status_detail") or "it did not finish"
@@ -266,6 +285,16 @@ def run_one(job, q, log=stamp):
     notify(f"Job #{job['id']} is held: its checks before delete failed. {detail[:120]}")
     log(f"job #{job['id']} held: {detail}")
     return "held"
+
+
+def hold_engine(engine, until, reason, skip=None):
+    """Make every queued job for this engine wait until `until` (a plan's usage limit). Returns how many."""
+    n = 0
+    for j in queue.jobs(["queued", "waiting"]):
+        if j["engine"] == engine and j["id"] != skip and (j["not_before"] or 0) < until:
+            queue.update(j["id"], status="waiting", not_before=until, detail=reason)
+            n += 1
+    return n
 
 
 def _after_job(job_id, log):

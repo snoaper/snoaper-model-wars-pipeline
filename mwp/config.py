@@ -36,6 +36,9 @@ DEFAULT_SETTINGS = {
     "cloudflare_account_id": "",            # publish = cloudflare: the account the results site is on
     "cloudflare_url": "",                   # ...and its workers.dev address                  # when a Hugging Face token was put in the Keychain, if one was
     "codex": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "claude_code": "",                      # Claude Code for Claude runs; empty: the newest the Claude app keeps
+    "antigravity": "",                      # Antigravity CLI for Google runs; empty: the newest in data/engines
+    "claude_signed_in_at": "",              # when Claude was signed in under Sign-ins (the sign-in is in the Keychain)
     "exo_app": "/Applications/EXO.app",
     "ollama_app": "/Applications/Ollama.app",
     "model_folder_limit_gb": 600,

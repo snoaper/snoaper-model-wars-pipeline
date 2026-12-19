@@ -27,6 +27,12 @@ rounds are queued with the same build, engine and effort.
 
 At most NEW_PER_DAY new models start their test each morning, so one morning can't fill the queue for a week; the
 rest wait for later mornings, newest first. Everything is kept in the `models` table of data/queue.db.
+
+Frontier models (frontier_daily) are found the same way, for each plan signed in under Settings > Sign-ins: the
+models its CLI offers (Codex's catalog for ChatGPT; OpenRouter's Anthropic list for Claude), released in the last
+DISCOVER_DAYS days, newest first, with release dates from OpenRouter. Nothing is downloaded: each gets the same test
+task, then its rounds, on its provider's servers. Their key in the models table is "<plan>:<model id>", and up to
+NEW_PER_DAY start their test each morning per plan. Google waits until Antigravity runs are built.
 """
 import datetime as dt
 import html
@@ -622,6 +628,75 @@ def _daily(log, dry_run, new_per_day):
             started += 1
         except DiscoveryError as e:
             log(f"discovery: {d['key']}: {e}")
+    try:
+        decisions += frontier_daily(log, dry_run, new_per_day)
+    except Exception as e:
+        log(f"discovery: couldn't look for frontier models ({type(e).__name__}: {e}); tried again next morning")
+    return decisions
+
+
+# ---------- frontier models, on the plans signed in under Settings ----------
+
+FRONTIER_READY = ("chatgpt", "claude")   # Google: once Antigravity runs are built
+
+
+def frontier_plan(log=print):
+    """Frontier models from each signed-in plan, released in the last DISCOVER_DAYS days, newest first."""
+    from . import frontier
+    from .engines import hosted
+    out = []
+    for provider in FRONTIER_READY:
+        if not frontier.status(provider).get("signed_in"):
+            continue
+        for rank, m in enumerate(hosted.models(provider)):
+            released = dt.date.fromtimestamp(m["released"]).isoformat() if m.get("released") else None
+            if not _recent(released, DISCOVER_DAYS):
+                continue
+            key = f"{provider}:{m['id']}"
+            row = get(key)
+            if row and row["status"] == "testing" and row["test_job"]:
+                job = queue.get(row["test_job"])
+                if job and job["status"] not in queue.OPEN:
+                    on_job_finished(row["test_job"], log)
+                    row = get(key)
+            info = frontier.PROVIDERS[provider]
+            d = {"key": key, "released": released, "rank": rank, "engine": provider, "model_id": m["id"],
+                 "capabilities": ["tools", "thinking"], "efforts": m.get("efforts") or [],
+                 "description": f"{m['name']}: a frontier model on your {info['name']} plan, through {info['cli']}"}
+            if row and row["status"] in SETTLED:
+                out.append(dict(d, action="settled", why=f"{row['status']}: {row['detail'] or ''}".strip()))
+            else:
+                out.append(dict(d, action="test", why=f"on {hosted.PROVIDER_SERVERS[provider]}, through {info['cli']}"))
+    return out
+
+
+def frontier_daily(log=print, dry_run=False, new_per_day=None):
+    """Queue the test task of each new frontier model (up to new_per_day a plan each morning)."""
+    new_per_day = NEW_PER_DAY if new_per_day is None else new_per_day
+    decisions, started = frontier_plan(log), {}
+    for d in decisions:
+        if d["action"] == "settled":
+            continue
+        line = f"discovery: {d['key']} (out {d['released']}): test, {d['why']}"
+        if switches.is_off(key=d["key"], model_id=d["model_id"]):
+            log(f"discovery: {d['key']} is switched off in Models, so it's left alone")
+            continue
+        if dry_run:
+            log(line)
+            continue
+        if started.get(d["engine"], 0) >= new_per_day:
+            save(d["key"], released=d["released"], rank=d["rank"], status="waiting", engine=d["engine"],
+                 model_id=d["model_id"], capabilities=d["capabilities"], description=d["description"],
+                 detail=f"found; its test starts on a later morning ({new_per_day} new models a plan a day)")
+            continue
+        log(line)
+        effort = pick_effort(d["efforts"])
+        save(d["key"], released=d["released"], rank=d["rank"], status="testing", engine=d["engine"],
+             model_id=d["model_id"], effort=effort, capabilities=d["capabilities"], description=d["description"],
+             size_gb=None, fallback=None, test_job=None, detail="queueing its test task")
+        jid = _queue_test(d["key"], d["engine"], d["model_id"], effort, d["released"], log)
+        save(d["key"], test_job=jid, detail=f"test task: job #{jid}")
+        started[d["engine"]] = started.get(d["engine"], 0) + 1
     return decisions
 
 
@@ -695,9 +770,10 @@ def queue_rounds(row, log=print):
 
 
 def on_job_finished(job_id, log=print):
-    """The worker calls this after every job. It acts only on discovery's test tasks."""
+    """The worker calls this after every job. It acts only on discovery's test tasks that have ended: one still
+    queued or waiting (short of memory, or a plan's usage limit) isn't judged yet."""
     job = queue.get(job_id)
-    if not job or not (job["source"] or "").startswith(TEST_SOURCE):
+    if not job or not (job["source"] or "").startswith(TEST_SOURCE) or job["status"] in queue.OPEN:
         return None
     key = job["source"][len(TEST_SOURCE):]
     row = get(key)

@@ -116,7 +116,36 @@ everything there:
   finished runs stay in History. Switch it back on and the rounds return.
 - **Sign-ins.** A Hugging Face token is optional; you only need it to download models that need a Hugging Face
   account. Tokens, like the upload token, go straight into the macOS Keychain. They're never written to a file and
-  never shown again.
+  never shown again. **ChatGPT, Claude and Google** sign in with your own subscriptions, through each provider's own
+  sign-in page, so frontier models can play the rounds too (see Frontier models below).
+
+### Frontier models
+
+Sign in under Settings > Sign-ins and the morning's model discovery finds the newest models your plan offers (released
+in the last six months, newest first, release dates from OpenRouter), gives each the same test task, then queues its
+rounds. Nothing is downloaded: the model runs on its provider's servers.
+
+- **ChatGPT** runs through Codex CLI, signed in with ChatGPT. The sign-in is kept in the pipeline's own Codex folder
+  (data/frontier/chatgpt/codex-home), not your ~/.codex. Each run gets a copy, deleted the moment it ends; a sign-in
+  Codex refreshed during the run is kept for the next one.
+- **Claude** runs through Claude Code (the copy the Claude app keeps), signed in with Claude Code's one-year sign-in
+  for scripts. It's kept in the Keychain and handed to Claude Code through a one-time pipe, so it's never in the
+  run's environment or in the shell commands it runs. Claude Code gets the same tools as Codex: a shell, reading and
+  editing files. No web search or fetch, other agents, skills, MCP servers or saved sessions.
+- **Google** (Antigravity CLI) can be signed in; its runs come once the pipeline knows where Antigravity keeps its
+  sign-in.
+
+Each run is in the same sandbox as a local model's, and its only way out is the pipeline's **gate**: an HTTPS proxy on
+localhost that lets it reach its provider's own hosts (chatgpt.com and auth.openai.com; api.anthropic.com) on port
+443 and refuses everything else. The gate never sees what's sent (it's encrypted end to end), only where to and how
+much, and the run's record lists every connection. The self-test before each run checks the provider is reachable
+through the gate and another site isn't.
+
+A frontier run's tokens are the CLI's own report (there's no engine on this Mac to count them). Its cost is the API
+list price, as with local models, and says no API money was spent. Before anything is kept, each run's build and
+files are checked for a sign-in: if one turns up, the run fails, those files are deleted and nothing is sent. The
+upload checks again. When a plan's usage limit is reached, the job and the rest of that plan's jobs wait until it
+resets; if the provider refuses the sign-in, they wait and the dashboard asks you to sign in again.
 - **Prompts, apps, schedule.** Where the round prompts come from (snoaper.uk's, so your results compare with ours),
   where Codex, exo and Ollama are installed, the daily start time and the model folder limit.
 
@@ -176,6 +205,10 @@ python3 tests/stopped_run_test.py
 
 ```bash
 python3 tests/stop_and_start_test.py
+```
+
+```bash
+python3 tests/frontier_run_test.py
 ```
 
 ```bash

@@ -122,6 +122,28 @@ def _env(provider):
     return env
 
 
+env = _env   # the minimal environment each CLI is run with outside a run (sign-in, status, model lists)
+
+_versions = {}
+
+
+def cli_version(provider):
+    """The CLI's version number, e.g. "2.1.353" for Claude Code (kept while this process runs)."""
+    p = program(provider)
+    if not p or not Path(p).is_file():
+        return None
+    key = str(p)
+    if key not in _versions:
+        try:
+            r = subprocess.run([key, "--version"], env=_env(provider), capture_output=True, text=True, timeout=30,
+                               stdin=subprocess.DEVNULL)
+            m = re.search(r"\d+\.\d+(?:\.\d+)?(?:[-.][0-9A-Za-z.]+)?", r.stdout + r.stderr)
+            _versions[key] = m.group(0) if m else None
+        except (OSError, subprocess.SubprocessError):
+            return None
+    return _versions[key]
+
+
 def claude_token():
     """The Claude sign-in, for a run only. Never print it or send it anywhere but Anthropic."""
     return keychain.get(CLAUDE_SERVICE, CLAUDE_ACCOUNT)
@@ -315,3 +337,46 @@ def sign_out(provider):
 def view():
     """What the Settings panel shows for each provider."""
     return {p: dict(status(p), session=session(p)) for p in PROVIDERS}
+
+
+# ---------- keeping sign-ins out of what's sent ----------
+
+# Anything shaped like a sign-in, whoever's it is: Anthropic tokens and keys, and JSON web tokens (OpenAI's sign-in).
+SECRET_SHAPES = re.compile(rb"sk-ant-(?:oat|api|admin)\d{2}-[A-Za-z0-9_-]{20,}"
+                           rb"|eyJ[A-Za-z0-9_-]{15,}\.eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}")
+
+
+def _secret_values():
+    """The sign-ins this Mac holds for frontier runs, as bytes, for matching only: never printed or returned."""
+    vals = []
+    try:
+        t = claude_token()
+        if t:
+            vals.append(t.encode())
+    except Exception:
+        pass
+    try:
+        import json
+        auth = json.loads((ROOT / "chatgpt" / "codex-home" / "auth.json").read_text())
+        for k in ("access_token", "refresh_token", "id_token"):
+            v = (auth.get("tokens") or {}).get(k)
+            if isinstance(v, str) and len(v) >= 20:
+                vals.append(v.encode())
+        if isinstance(auth.get("OPENAI_API_KEY"), str) and len(auth["OPENAI_API_KEY"]) >= 20:
+            vals.append(auth["OPENAI_API_KEY"].encode())
+    except Exception:
+        pass
+    return vals
+
+
+def find_secrets(blobs, shapes=True):
+    """Which of blobs ({name: bytes}) hold a sign-in: one of this Mac's own, or (shapes) anything shaped like one.
+    Returns the names with what was found (never the secret itself)."""
+    values = _secret_values()
+    found = []
+    for name, data in blobs.items():
+        if any(v in data for v in values):
+            found.append({"file": name, "found": "one of this Mac's frontier sign-ins"})
+        elif shapes and SECRET_SHAPES.search(data):
+            found.append({"file": name, "found": "something shaped like a sign-in token"})
+    return found

@@ -107,8 +107,11 @@ def sort_key(text_or_ts):
         return 0.0
 
 
+HOSTED = ("chatgpt", "claude", "google")
+
+
 def engine_of(model_id, engine):
-    if engine in ("exo", "ollama"):
+    if engine in ("exo", "ollama") or engine in HOSTED:
         return engine
     from .engines import looks_like_ollama_name
     return "ollama" if looks_like_ollama_name(model_id) else "exo"
@@ -383,6 +386,12 @@ def model_info(model_id, engine):
     """What the dashboard shows about a model, read from disk only (no engine needs to be running)."""
     def get():
         info = {"id": model_id, "engine": engine, "on_mac": False, "size_gb": None, "quant": None, "need_gb": None}
+        if engine in HOSTED:
+            from .engines import hosted
+            m = next((m for m in hosted.models(engine) if m["id"] == model_id), {})
+            info.update(hosted=True, display=m.get("name") or model_id, context=m.get("context_length"),
+                        where=hosted.PROVIDER_SERVERS[engine])
+            return info
         if engine == "ollama":
             name, path = _ollama_manifest(model_id)
             info["id"] = name
@@ -477,7 +486,9 @@ def job_view(j, titles):
         "id": j["id"], "model": info["display"], "model_id": j["model"], "engine": engine,
         "effort": EFFORTS.get(j["effort"], j["effort"].title()), "context": context, "context_label": ctx_label(context),
         "round_title": titles.get(j["prompt_id"]) or j["prompt_id"], "status": j["status"], "detail": j["detail"],
-        "on_mac": info["on_mac"], "size_gb": info["size_gb"], "need_gb": memory_needed(info, context),
+        "on_mac": info["on_mac"], "size_gb": info["size_gb"],
+        "need_gb": None if info.get("hosted") else memory_needed(info, context),
+        "hosted": bool(info.get("hosted")), "runs_on": info.get("where"),
         "context_editable": engine == "ollama" and j["status"] in queue.READY,
         "released": j["released"], "found_by": discovery_role(j["source"]),
     }
@@ -836,6 +847,8 @@ def model_folder(titles, ledger):
                     wanted.setdefault(("exo", d.name.replace("--", "/", 1)), [])
         rows, seen = [], set()
         for (engine, model_id), js in wanted.items():
+            if engine in HOSTED:
+                continue   # nothing of a frontier model is kept on this Mac
             info = model_info(model_id, engine)
             key = (engine, info["id"])
             if key in seen:

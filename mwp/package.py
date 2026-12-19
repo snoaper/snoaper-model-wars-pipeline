@@ -94,8 +94,15 @@ def _get(d, keys):
 def validate(record, bundle_dir):
     """Everything that must be true before the run's sandbox may be deleted. Returns a list of problems."""
     problems = []
+    hosted = bool(_get(record, ("engine", "hosted")))
     for keys in REQUIRED:
         if _get(record, keys) in (None, ""):
+            # A model on its provider's servers: the effort it used isn't reported back (effort.verified_note says
+            # so), and a run stopped before the CLI reported its tokens has none (only complete runs are sent).
+            if hosted and keys == ("effort", "verified") and _get(record, ("effort", "verified_note")):
+                continue
+            if hosted and keys[0] == "tokens" and record.get("status") != "complete":
+                continue
             problems.append(f"missing {'.'.join(keys)}")
     if record.get("status") == "complete":
         if not (_get(record, ("timing", "elapsed_seconds")) or 0) > 0:

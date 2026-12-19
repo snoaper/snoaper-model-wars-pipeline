@@ -2,6 +2,7 @@
 import copy
 import json
 import os
+import shutil
 import signal
 import subprocess
 import threading
@@ -73,7 +74,68 @@ wire_api = "responses"
     return home
 
 
-def run(run_dir, prompt_text, timeout_s, events_path, final_path, stderr_path, idle_s=None, activity=None):
+def write_home_chatgpt(run_dir, model_id, effort):
+    """Codex's settings for a ChatGPT run: OpenAI's own provider, signed in with the ChatGPT sign-in from Settings
+    (a copy of it in the run's Codex folder, deleted with the run), the same switched-off features and tools."""
+    from . import frontier
+    home = Path(run_dir) / "codex-home"
+    home.mkdir(parents=True, exist_ok=True)
+    src = frontier.codex_home() / "auth.json"
+    if not src.is_file():
+        raise FileNotFoundError("ChatGPT isn't signed in: sign in under Settings > Sign-ins")
+    shutil.copyfile(src, home / "auth.json")
+    os.chmod(home / "auth.json", 0o600)
+    features = "\n".join(f"{f} = false" for f in DISABLED_FEATURES)
+    (home / "config.toml").write_text(f'''# Written by Model Wars Pipeline for one run. Deleted with the run.
+model = "{model_id}"
+model_provider = "openai"
+model_reasoning_effort = "{effort}"
+forced_login_method = "chatgpt"
+cli_auth_credentials_store = "file"
+approval_policy = "never"
+# The outer macOS sandbox is the boundary; Codex's own sandbox can't nest inside it.
+sandbox_mode = "danger-full-access"
+web_search = "disabled"
+check_for_update_on_startup = false
+notify = []
+
+[analytics]
+enabled = false
+
+[history]
+persistence = "none"
+
+[agents]
+enabled = false
+
+[features]
+{features}
+''')
+    return home
+
+
+def keep_refreshed_sign_in(run_dir):
+    """Codex refreshes the ChatGPT sign-in while it works: keep the newer one, if the run's copy is still a sign-in
+    (the same account, a later refresh), so the next run starts from it."""
+    from . import frontier
+    run_copy, kept = Path(run_dir) / "codex-home" / "auth.json", frontier.codex_home() / "auth.json"
+    try:
+        new, old = json.loads(run_copy.read_text()), json.loads(kept.read_text())
+    except (OSError, ValueError):
+        return False
+    same_account = ((new.get("tokens") or {}).get("account_id") == (old.get("tokens") or {}).get("account_id")
+                    and (new.get("tokens") or {}).get("refresh_token"))
+    if new != old and same_account and str(new.get("last_refresh") or "") > str(old.get("last_refresh") or ""):
+        tmp = kept.with_suffix(".tmp")
+        tmp.write_text(json.dumps(new, indent=2))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, kept)
+        return True
+    return False
+
+
+def run(run_dir, prompt_text, timeout_s, events_path, final_path, stderr_path, idle_s=None, activity=None,
+        extra_env=None):
     """Run one Codex turn in the sandbox. Returns timing and the final usage event.
 
     The clock starts just before the prompt is handed to Codex and stops when Codex reports the turn finished
@@ -86,6 +148,7 @@ def run(run_dir, prompt_text, timeout_s, events_path, final_path, stderr_path, i
     argv = sandbox.wrap(run_dir, [str(config.CODEX_BIN), "exec", "--ephemeral", "--skip-git-repo-check",
                                   "--json", "-o", str(final_path), "-"])
     env = sandbox.sandbox_env(run_dir)
+    env.update(extra_env or {})
     result = {"turn_completed": None, "turn_failed": None, "errors": [], "timed_out": False,
               "stopped_for": None, "idle_seconds": None}
     with open(events_path, "w") as ev_out, open(stderr_path, "w") as err_out:

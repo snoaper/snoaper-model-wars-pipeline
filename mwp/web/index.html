@@ -338,7 +338,8 @@ const gb = (x) => (x == null ? "–" : Number(x).toFixed(1) + " GB");
 const pad = (v) => String(v).padStart(2, "0");
 const dur = (s) => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return h ? `${h}:${pad(m)}:${pad(x)}` : `${m}:${pad(x)}`; };
 const hhmm = (t) => { const d = new Date(t * 1000); return pad(d.getHours()) + ":" + pad(d.getMinutes()); };
-const ENGINE = {exo: "exo", ollama: "Ollama"};
+const ENGINE = {exo: "exo", ollama: "Ollama", chatgpt: "ChatGPT", claude: "Claude", google: "Google"};
+const HOSTED = {chatgpt: "OpenAI's servers", claude: "Anthropic's servers", google: "Google's servers"};
 // The site runs are sent to (Settings > Upload > Results page), by its host name.
 const siteHost = () => { try { return new URL(S.upload.site_page).host.replace(/^www\./, ""); } catch (e) { return "your site"; } };
 const ICON = {
@@ -510,8 +511,10 @@ function waitingList() {
     const chipClass = j.off ? "c-grey" : j.chip === "Next up" ? "c-blue" : j.chip === "Waiting" || j.chip === "Downloads first" ? "c-amber" : "c-grey";
     const ctx = j.context_editable
       ? `<label class="ctx">Context window<select data-ctx="${j.id}" data-key="ctx-${j.id}" aria-label="Context window for job #${j.id}">${(S.contexts || []).map((c) => `<option value="${c.tokens}"${c.tokens === j.context ? " selected" : ""}>${esc(c.label)} tokens</option>`).join("")}</select></label>`
+      : j.hosted ? `<span class="ctx">Context ${esc(j.context_label)} · the model's own</span>`
       : `<span class="ctx">Context ${esc(j.context_label)} · set by the model in ${esc(ENGINE[j.engine] || j.engine)}</span>`;
-    const where = j.on_mac ? `<span class="onmac">${ICON.tick}On this Mac · ${gb(j.size_gb)}</span>` : `<span class="notmac">${ICON.dl}Not on this Mac · downloads before its turn</span>`;
+    const where = j.hosted ? `<span class="onmac">${ICON.tick}Runs on ${esc(j.runs_on || HOSTED[j.engine] || "the provider's servers")} · your ${esc(ENGINE[j.engine] || j.engine)} plan</span>`
+      : j.on_mac ? `<span class="onmac">${ICON.tick}On this Mac · ${gb(j.size_gb)}</span>` : `<span class="notmac">${ICON.dl}Not on this Mac · downloads before its turn</span>`;
     const found = j.found_by === "test" ? `<span style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px"><span class="chip c-blue">Test task</span><span style="font-size:12.5px;color:var(--text2)">a new model's check before its rounds${j.released ? " · out " + esc(ago(j.released)) : ""}</span></span>`
       : j.found_by === "first look" ? `<span style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px"><span class="chip c-green">New release</span><span style="font-size:12.5px;color:var(--text2)">first look${j.released ? " · out " + esc(ago(j.released)) : ""}</span></span>` : "";
     const again = j.retry_of ? `<span style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px"><span class="chip c-blue">Retry</span><span style="font-size:12.5px;color:var(--text2)">was ${esc(j.retry_of)}</span></span>` : "";
@@ -567,8 +570,10 @@ function arena() {
   const elapsed = (ended ? a.ended_at || now() : now()) - t0;
   const eng = a.engine || {};
   const isOllama = eng.name === "ollama";
-  const using = /llama/i.test(eng.backend || "") ? "GGML on Metal · GGUF files" : eng.name === "exo" ? "Apple MLX · 1 Mac for now" : "Apple MLX on Metal";
+  const hostedRun = !!HOSTED[eng.name];
+  const using = hostedRun ? `your ${ENGINE[eng.name]} plan` : /llama/i.test(eng.backend || "") ? "GGML on Metal · GGUF files" : eng.name === "exo" ? "Apple MLX · 1 Mac for now" : "Apple MLX on Metal";
   const codex = (e.codex || "").split(".").slice(0, 2).join(".");
+  const agent = eng.name === "claude" ? `Claude Code ${eng.version || ""}`.trim() : `Codex CLI ${codex}`;
   const tok = a.tokens || {}, sp = a.speed || {}, mem = a.memory || {}, pk = a.peaks || {};
   const total = m.memory_gb || 48;
   const modelPct = mem.model_gb ? Math.min(100, (mem.model_gb / total) * 100).toFixed(1) : 0;
@@ -595,8 +600,8 @@ function arena() {
         <span class="round">${esc(a.round_title || "")}</span>${banner}</div>
       <div class="pyr" aria-label="Built on"><span>Built on</span>
         <ol aria-label="Layers, top to bottom">
-          <li style="clip-path:polygon(28% 0,72% 0,79% 100%,21% 100%)"><span class="k">Agent</span><span class="v num">Codex CLI ${esc(codex)}</span></li>
-          <li class="engine ${isOllama ? "ollama" : ""}" style="clip-path:polygon(21% 0,79% 0,86% 100%,14% 100%)"><span class="k">Engine</span><span class="v num">${esc((ENGINE[eng.name] || eng.name || "") + " " + (eng.version || e[eng.name] || ""))}</span></li>
+          <li style="clip-path:polygon(28% 0,72% 0,79% 100%,21% 100%)"><span class="k">Agent</span><span class="v num">${esc(agent)}</span></li>
+          <li class="engine ${isOllama ? "ollama" : ""}" style="clip-path:polygon(21% 0,79% 0,86% 100%,14% 100%)"><span class="k">Engine</span><span class="v num">${esc(hostedRun ? `${ENGINE[eng.name]} · ${HOSTED[eng.name]}` : (ENGINE[eng.name] || eng.name || "") + " " + (eng.version || e[eng.name] || ""))}</span></li>
           <li style="clip-path:polygon(14% 0,86% 0,93% 100%,7% 100%)"><span class="k">Using</span><span class="v num">${esc(using)}</span></li>
           <li class="hw" style="clip-path:polygon(7% 0,93% 0,100% 100%,0% 100%)"><span class="k">Hardware</span>
             <span class="v">${ICON.mac}${esc(m.name || "Mac")}<span class="tag num">${esc(m.tag || "MAC-01")}</span></span><span class="d num">${esc(m.detail || "")}</span></li>
@@ -674,7 +679,7 @@ function folder() {
       <tbody>${rows || `<tr><td colspan="6" class="muted">No models yet.</td></tr>`}</tbody></table></div>`;
 }
 
-const ENGINE_FOR_PROMPT = {exo: "exo (Apple MLX)", ollama: "Ollama"};
+const ENGINE_FOR_PROMPT = {exo: "exo (Apple MLX)", ollama: "Ollama", chatgpt: "ChatGPT (Codex CLI)", claude: "Claude (Claude Code)", google: "Google (Antigravity CLI)"};
 const NR = "not recorded";
 function figureLines(f, x) {
   f = f || {};

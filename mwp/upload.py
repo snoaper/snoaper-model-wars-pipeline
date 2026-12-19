@@ -170,6 +170,15 @@ def build_files(bundle, record):
     return out
 
 
+def sign_ins_in(bundle, record, files, build):
+    """A last look for a frontier sign-in in everything about to be sent. Returns what was found, by file name."""
+    from . import frontier
+    blobs = {f["path"]: (bundle / f["path"]).read_bytes() for f in files}
+    blobs.update({"build: " + name: data for name, data in build})
+    blobs["run.json"] = (bundle / "run.json").read_bytes()
+    return frontier.find_secrets(blobs, shapes=bool((record.get("engine") or {}).get("hosted")))
+
+
 def _sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -215,6 +224,15 @@ def publish(bundle, delete_after=True, log=print):
         if "/" in f["path"] or _sha((bundle / f["path"]).read_bytes()) != f["sha256"]:
             raise UploadError(f"{f['path']} no longer matches its hash in run.json")
     build = build_files(bundle, record)
+    leaks = sign_ins_in(bundle, record, files, build)
+    if leaks:
+        # The run's own check (run.scan_for_sign_ins) should have caught this: never send it, and move it out of the
+        # outbox so it isn't tried again.
+        dest = config.DATA / "not-sent" / run_id
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(bundle), str(dest))
+        raise UploadError(f"{run_id} holds a sign-in token ({', '.join(sorted({l['file'] for l in leaks}))}); "
+                          f"nothing was sent, and it was moved to {dest}")
     for f in files:
         data = (bundle / f["path"]).read_bytes()
         ext = os.path.splitext(f["path"])[1]

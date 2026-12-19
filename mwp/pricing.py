@@ -95,7 +95,9 @@ def find_price(base_model, model_id):
     return None, f"OpenRouter doesn't list {base_model or model_id} (no exact name match)"
 
 
-def cost(base_model, model_id, usage):
+def cost(base_model, model_id, usage, hosted=False):
+    """What the run would have cost at the API's list price. hosted: the model ran on its provider's servers, on
+    your subscription, so no API money was spent there either; cache writes (Claude's) are priced as such."""
     m, why = find_price(base_model, model_id)
     if not m:
         return {"api_equivalent_usd": None, "price_basis": why}
@@ -103,8 +105,11 @@ def cost(base_model, model_id, usage):
     prompt = float(p.get("prompt") or 0)
     completion = float(p.get("completion") or 0)
     cache_read = float(p["input_cache_read"]) if p.get("input_cache_read") not in (None, "") else prompt
-    fresh = max(usage["input_tokens"] - usage["cached_input_tokens"], 0)
-    usd = fresh * prompt + usage["cached_input_tokens"] * cache_read + usage["output_tokens"] * completion
+    cache_write = float(p["input_cache_write"]) if p.get("input_cache_write") not in (None, "", "0") else prompt
+    writes = usage.get("cache_write_tokens") or 0
+    fresh = max(usage["input_tokens"] - usage["cached_input_tokens"] - writes, 0)
+    usd = (fresh * prompt + usage["cached_input_tokens"] * cache_read + writes * cache_write
+           + usage["output_tokens"] * completion)
     def per_m(v):
         v *= 1e6
         return f"{v:.2f}" if v >= 0.01 or v == 0 else f"{v:.4f}".rstrip("0")
@@ -112,7 +117,10 @@ def cost(base_model, model_id, usage):
         "api_equivalent_usd": round(usd, 4),
         "price_basis": (f"OpenRouter list price for {m['id']} on {time.strftime('%Y-%m-%d')}: "
                         f"${per_m(prompt)}/M input, ${per_m(cache_read)}/M cached input, "
-                        f"${per_m(completion)}/M output. Local inference; no money was spent."),
+                        + (f"${per_m(cache_write)}/M cache writes, " if writes else "")
+                        + f"${per_m(completion)}/M output. "
+                        + ("Run on the provider's servers on a subscription plan; no API money was spent."
+                           if hosted else "Local inference; no money was spent.")),
         "price_source_model": m["id"],
         "price_matched_by": m.get("_matched_by"),
     }

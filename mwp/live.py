@@ -154,6 +154,8 @@ def cpu_pct():
 
 def engine_memory_gb(engine_name):
     """Memory the engine holds for the loaded model, weights and context together."""
+    if engine_name not in ("exo", "ollama"):
+        return None   # a frontier model: its memory is on the provider's servers
     try:
         if engine_name == "ollama":
             from .engines import ollama

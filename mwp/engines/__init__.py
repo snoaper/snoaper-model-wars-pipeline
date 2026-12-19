@@ -9,6 +9,9 @@ Routing rule:
 3. A Hugging Face repo (e.g. mlx-community/Qwen3.6-35B-A3B-4bit) goes to exo, which is preferred because it can
    split a model across Macs, unless exo can't run its architecture yet. Then the job is refused with the reason,
    and the model should be run from its Ollama build instead.
+
+Frontier models run on their provider's servers (hosted.py): a job names engine "chatgpt", "claude" or "google".
+They aren't in ENGINES, which holds the engines that run on this Mac (started, unloaded and stopped by the worker).
 """
 import json
 import urllib.request
@@ -21,8 +24,17 @@ from .base import EngineError
 ENGINES = {"exo": exo, "ollama": ollama}
 
 
+def hosted_engines():
+    from .hosted import ENGINES as H
+    return H
+
+
+def is_hosted(name):
+    return name in ("chatgpt", "claude", "google")
+
+
 def get(name):
-    return ENGINES[name]
+    return hosted_engines()[name] if is_hosted(name) else ENGINES[name]
 
 
 def looks_like_ollama_name(model_id):
@@ -53,6 +65,9 @@ def route(model_id, engine="auto"):
         model_id, engine = model_id[len("ollama:"):], "ollama"
     if engine in ENGINES:
         return ENGINES[engine], model_id, f"engine chosen for this job: {engine}"
+    if is_hosted(engine):
+        h = hosted_engines()[engine]
+        return h, model_id, f"a frontier model on {h.record({}, {})['backend']}, through {h.info['cli']}"
     if looks_like_ollama_name(model_id):
         return ollama, model_id, "an Ollama model name, so Ollama"
     arch = architecture(model_id)

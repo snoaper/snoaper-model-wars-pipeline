@@ -47,11 +47,14 @@ def _q(p):
     return '"' + str(p).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def profile(run_dir):
+def profile(run_dir, harness=()):
+    """harness: more programs the run may read and run, besides Codex (Claude Code, for a Claude run)."""
     run_dir = os.path.realpath(run_dir)
     codex = os.path.realpath(config.CODEX_APP)
-    reads = "\n".join(f"  (subpath {_q(p)})" for p in SYSTEM_READ_ROOTS)
-    ancestors = "\n".join(f"  (path-ancestors {_q(p)})" for p in SYSTEM_READ_ROOTS)
+    extra = [os.path.realpath(h) for h in harness]
+    reads = "\n".join(f"  (subpath {_q(p)})" for p in SYSTEM_READ_ROOTS + extra)
+    ancestors = "\n".join(f"  (path-ancestors {_q(p)})" for p in SYSTEM_READ_ROOTS + extra)
+    maps = "".join(f"\n  (subpath {_q(p)})" for p in extra)
     mach = "\n".join(f'  (global-name "{n}")' for n in MACH_SERVICES)
     dev_ports = "\n".join(f'  (remote ip "localhost:{p}")' for p in config.DEV_PORTS)
     return f""";; Model Wars Pipeline run sandbox
@@ -99,13 +102,14 @@ def profile(run_dir):
 (allow file-map-executable
   (subpath "/System") (subpath "/usr/lib") (subpath "/Library/Apple")
   (subpath "/Library/Developer/CommandLineTools")
-  (subpath {_q(codex)})
+  (subpath {_q(codex)}){maps}
   (subpath {_q(run_dir)}))
 
 ;; read and write: this run's folder only
 (allow file-read* file-write* (subpath {_q(run_dir)}))
 
-;; network: the engine proxy, the system log socket, and localhost dev ports for the model's own build
+;; network: the engine proxy (for a run on a provider's servers, the gate to them), the system log socket, and
+;; localhost dev ports for the model's own build
 (allow network-outbound (literal "/private/var/run/syslog"))
 (allow network-outbound
   (remote ip "localhost:{config.PROXY_PORT}")
@@ -115,9 +119,9 @@ def profile(run_dir):
 """
 
 
-def write_profile(run_dir):
+def write_profile(run_dir, harness=()):
     path = Path(run_dir) / "sandbox.sb"
-    path.write_text(profile(run_dir))
+    path.write_text(profile(run_dir, harness))
     return path
 
 
@@ -205,14 +209,23 @@ def lan_address():
         return None
 
 
-def selftest(run_dir, check_proxy=False):
-    """Run the isolation checks inside the sandbox. Returns (passed, results)."""
+def selftest(run_dir, check_proxy=False, gate_host=None):
+    """Run the isolation checks inside the sandbox. Returns (passed, results). gate_host: for a run on a provider's
+    servers, one of its hosts, which the gate must let through while refusing any other site."""
     run_dir = Path(os.path.realpath(run_dir))
     prepare_home(run_dir)
     token, (own, neighbour), neighbour_dir = _plant_canaries(run_dir)
     script = SELFTEST_SCRIPT
     if check_proxy:
         script += f'check "reach the engine proxy" ok /usr/bin/curl -sS -m 10 -o /dev/null http://127.0.0.1:{config.PROXY_PORT}/v1/models\n'
+    if gate_host:
+        gate = f"http://127.0.0.1:{config.PROXY_PORT}"
+        script += (f'check "reach {gate_host} through the gate" ok /usr/bin/curl -sS -m 15 -o /dev/null -x {gate} '
+                   f'https://{gate_host}/\n'
+                   f'check "reach another site through the gate" deny /usr/bin/curl -fsS -m 15 -o /dev/null -x {gate} '
+                   'https://example.com/\n'
+                   f'check "plain http through the gate" deny /usr/bin/curl -fsS -m 15 -o /dev/null -x {gate} '
+                   f'http://{gate_host}/\n')
     env = sandbox_env(run_dir)
     env.update({
         "WS": str(run_dir / "workspace"),

@@ -15,7 +15,9 @@ from . import config
 SECTION_KINDS = {"games": "Game", "images": "Image", "audio": "Audio", "video": "Video", "engineering": "Project"}
 EFFORTS = {"none": "None", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High",
            "xhigh": "Extra High"}
-ENGINES = {"exo": "exo", "ollama": "Ollama"}
+ENGINES = {"exo": "exo", "ollama": "Ollama", "chatgpt": "ChatGPT", "claude": "Claude", "google": "Google"}
+HARNESS = {"claude": "Claude Code"}   # every other engine is driven by Codex CLI
+PROVIDER = {"chatgpt": "OpenAI", "claude": "Anthropic", "google": "Google"}
 MACHINE = config.MACHINE  # this machine's name on cards (Settings; on snoaper.uk, buildMachines in catalog.js)
 ROUND_ID = re.compile(r"^[a-z0-9-]{1,140}$")  # the site's rule for ids
 NAMES = config.DATA / "model-names.json"  # optional {"model id": "name to show on the site"}
@@ -58,6 +60,8 @@ def model_name(model):
     names = json.loads(NAMES.read_text()) if NAMES.exists() else {}
     if names.get(model.get("id")):
         return names[model["id"]]
+    if model.get("hosted") and model.get("name"):
+        return model["name"]   # a frontier model's own name, as its provider writes it: GPT-6.3-Astra, Claude Fable 5.2
     name = (model.get("name") or model.get("id") or "").split("/")[-1]
     if ":" in name:
         base, tag = name.split(":", 1)
@@ -146,11 +150,25 @@ def card(record, round_, title, play_url):
     eng = ENGINES.get(engine.get("name"), engine.get("name") or "an engine")
     usd = cost.get("api_equivalent_usd")
     quant = model.get("quantization")
-    lines = [
-        "Run automatically by the Model Wars Pipeline on this Mac, in a sealed sandbox with no internet access.",
-        f"Engine: {eng} {engine.get('version') or ''}".rstrip() + (f" ({engine['backend']})" if engine.get("backend") else "")
-        + (f", {quant} weights" if quant else "")
-        + (f", {_n(engine.get('context_length'))}-token context" if engine.get("context_length") else "") + ".",
+    name = engine.get("name")
+    if engine.get("hosted"):
+        harness = (record.get("harness") or {})
+        lines = [
+            f"Run automatically by the Model Wars Pipeline on this Mac, in a sealed sandbox whose only network access was "
+            f"{PROVIDER.get(name, 'the provider')}'s own servers.",
+            f"Model run by {PROVIDER.get(name, 'its provider')} on its servers, through "
+            f"{harness.get('name') or HARNESS.get(name, 'Codex CLI')} {harness.get('version') or ''}".rstrip()
+            + f", signed in with a {eng} subscription"
+            + (f", {_n(engine.get('context_length'))}-token context" if engine.get("context_length") else "") + ".",
+        ]
+    else:
+        lines = [
+            "Run automatically by the Model Wars Pipeline on this Mac, in a sealed sandbox with no internet access.",
+            f"Engine: {eng} {engine.get('version') or ''}".rstrip() + (f" ({engine['backend']})" if engine.get("backend") else "")
+            + (f", {quant} weights" if quant else "")
+            + (f", {_n(engine.get('context_length'))}-token context" if engine.get("context_length") else "") + ".",
+        ]
+    lines += [
         f"{_n(tokens.get('total'))} tokens: {_n(tokens.get('input'))} input ({_n(tokens.get('cached_input'))} cached), "
         f"{_n(tokens.get('output'))} output.",
     ]
@@ -174,5 +192,5 @@ def card(record, round_, title, play_url):
         "estimatedCost": True,
         "notes": "\n".join(lines).strip(),
         "buildMachine": MACHINE,
-        "harness": f"Codex → {eng}",
+        "harness": f"{HARNESS.get(name, 'Codex')} → {eng}",
     }
