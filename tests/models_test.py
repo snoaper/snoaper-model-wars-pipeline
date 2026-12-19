@@ -1,6 +1,6 @@
-"""Checks the Models list's on/off switches (mwp/models.py) on a throwaway queue: a model switched off isn't worked
-on, its rounds are kept for when it's switched back on, discovery queues nothing for it, and the queue's move
-buttons step past it.  Run: python3 tests/models_test.py"""
+"""Checks the Models list's on/off switches (mwp/models.py) on a throwaway queue: a model switched off has its waiting
+rounds removed from the queue (its finished runs untouched), switching it back on puts them back, discovery queues
+nothing for it, and the queue's move buttons step past it.  Run: python3 tests/models_test.py"""
 import os
 import sys
 import tempfile
@@ -36,6 +36,32 @@ found = [queue.add("flint-1.1:40b-a2b-nvfp4", str(p), "high", engine="ollama", s
 by_hand = [queue.add("qwen4:35b-a3b", str(p), "high", engine="ollama")[0] for p in ROUNDS]
 check("the test queue has six rounds", all(found + by_hand) and len(queue.ready()) == 6)
 
+# One Flint round has already run: it's in History and must stay as it is
+ran, _ = queue.add("flint-1.1:40b-a2b-nvfp4", str(sorted((ROOT / "prompts" / "site").glob("*.md"))[3]), "high",
+                   engine="ollama", source="discovery: flint-1.1")
+queue.start(ran, 1)
+queue.finish(ran, "done", "complete", result="complete")
+before = dict(queue.get(ran))
+
+waiting = lambda: sorted(j["id"] for j in queue.waiting_order())   # noqa: E731
+n = models.switch("flint-1.1", False)
+check("switching a model off removes its waiting rounds from the queue", n == 3 and waiting() == sorted(by_hand),
+      (n, waiting()))
+check("...marked as removed by the switch", all(queue.get(i)["status"] == "cancelled"
+                                                and queue.get(i)["detail"] == models.OFF_NOTE for i in found))
+check("its finished run (History) isn't touched", dict(queue.get(ran)) == before)
+check("switching it off again removes nothing more", models.switch("flint-1.1", False) == 0)
+n = models.switch("flint-1.1", True)
+check("switching it back on puts its rounds back in the queue, as they were", n == 3 and waiting() == sorted(found + by_hand)
+      and all(queue.get(i)["status"] == "queued" for i in found), (n, waiting()))
+check("...and History still isn't touched", dict(queue.get(ran)) == before)
+lost, _ = queue.cancel(by_hand[0])
+models.switch("qwen4:35b-a3b", False)
+models.switch("qwen4:35b-a3b", True)
+check("a round you removed yourself stays removed when its model is switched back on",
+      queue.get(lost)["status"] == "cancelled" and queue.get(lost)["detail"] == "removed from the queue")
+queue.update(lost, status="queued", detail=None)
+
 
 def runnable():
     off = models.checker()
@@ -45,8 +71,12 @@ def runnable():
 check("with every model on, every round can run", sorted(runnable()) == sorted(found + by_hand))
 
 models.set_on("flint-1.1", False)
-check("a discovered model switched off: its rounds are skipped", sorted(runnable()) == sorted(by_hand), runnable())
-check("...and kept in the queue", len(queue.ready()) == 6)
+check("the worker's second guard skips a switched-off model's rounds even before they're removed",
+      sorted(runnable()) == sorted(by_hand), runnable())
+added, _ = queue.add("flint-1.1:40b-a2b-nvfp4", str(sorted((ROOT / "prompts" / "site").glob("*.md"))[4]), "high",
+                     engine="ollama")
+check("rounds queued while a model is off leave the queue on the worker's next pass",
+      models.remove_rounds() == {"flint-1.1": 4} and queue.get(added)["status"] == "cancelled")
 check("the switch is saved in the settings", config.settings()["models_off"] == ["flint-1.1"])
 check("discovery queues no rounds for it", discover.queue_rounds(discover.get("flint-1.1"), log=lambda m: None) == [])
 check("its own jobs are found by model id too", models.checker()(dict(queue.get(found[0]), source="by hand")))
@@ -60,9 +90,10 @@ check("moving a round to the top puts it first among those that run", order[0] =
 models.set_on("qwen4:35b-a3b", False)
 check("a model queued by hand can be switched off too", runnable() == [], runnable())
 
-models.set_on("flint-1.1", True)
-models.set_on("qwen4:35b-a3b", True)
-check("switched back on, all its rounds can run again", sorted(runnable()) == sorted(found + by_hand))
+models.switch("flint-1.1", True)
+models.switch("qwen4:35b-a3b", True)
+check("switched back on, all its rounds can run again", sorted(runnable()) == sorted(found + by_hand + [added]),
+      runnable())
 check("nothing is left switched off", models.off() == set() and config.settings()["models_off"] == [])
 
 for bad in ("", None, " "):

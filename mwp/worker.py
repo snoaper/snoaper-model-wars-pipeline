@@ -320,7 +320,8 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                 if stop_at and dt.datetime.now() >= stop_at:
                     summary["stopped_because"] = f"it's past {until}, when no new job may start"
                     break
-                switched_off = models.checker()   # a model switched off in the Models list isn't worked on
+                models.remove_rounds()   # a model switched off in the Models list isn't worked on: its rounds leave
+                switched_off = models.checker()   # the queue (any queued since, too); the filter is a second guard
                 jobs = [j for j in queue.ready() if not switched_off(j)]
                 if not jobs:
                     later = [j for j in queue.jobs(["queued", "waiting"])

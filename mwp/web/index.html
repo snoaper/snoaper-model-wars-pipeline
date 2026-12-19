@@ -875,7 +875,7 @@ function modelsFilter() {
 
 function modelsForm() {
   return `<div class="mform">
-    <div class="shead"><div><h2 id="mod-h">Models</h2><p class="small">Every model released in the last six months, plus any queued by hand, newest release first. Model discovery adds new ones by itself. Each has a type: an <b>LLM</b> writes text and code, so it can do rounds; <b>Audio</b>, <b>Image</b> and <b>Video</b> models make sound, pictures or video, <b>Decision</b> models score answers and <b>Embedding</b> models turn text into numbers, so those can't. Switch an LLM off and it's no longer worked on: its queued rounds are skipped (kept, for when it's switched back on), nothing new is queued for it, and discovery leaves it alone. A round already running finishes.</p></div>
+    <div class="shead"><div><h2 id="mod-h">Models</h2><p class="small">Every model released in the last six months, plus any queued by hand, newest release first. Model discovery adds new ones by itself. Each has a type: an <b>LLM</b> writes text and code, so it can do rounds; <b>Audio</b>, <b>Image</b> and <b>Video</b> models make sound, pictures or video, <b>Decision</b> models score answers and <b>Embedding</b> models turn text into numbers, so those can't. Switch an LLM off and it's no longer worked on: its rounds are removed from the queue, nothing new is queued for it, and discovery leaves it alone. A round already running finishes, and its finished runs stay in History. Switch it back on and its rounds return to the queue.</p></div>
       <button type="button" class="qb" data-mact="close" aria-label="Close models"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div id="mfilt">${modelsFilter()}</div>
     <ul class="mlist" id="mlist">${modelsList()}</ul>
@@ -905,14 +905,14 @@ $("models").addEventListener("change", async (ev) => {
   t.disabled = true;
   try {
     MODS = await post("/api/models/switch", {key, on});
-    const m = MODS.models.find((x) => x.key === key) || {waiting: 0};
+    const moved = MODS.moved || 0, rs = moved === 1 ? "round" : "rounds";
     $("mfilt").innerHTML = modelsFilter();
     $("mlist").innerHTML = modelsList();
     const again = document.querySelector(`#mlist input[data-mkey="${CSS.escape(key)}"]`);
     if (again) again.focus();
     $("mod-said").textContent = on
-      ? `${name} is switched on${m.waiting ? `: its ${m.waiting} waiting rounds are back in the queue` : ""}.`
-      : `${name} is switched off${m.waiting ? `: its ${m.waiting} waiting rounds are skipped` : ""}, and nothing new is queued for it.`;
+      ? `${name} is switched on${moved ? `: its ${moved} ${rs} are back in the queue` : ""}.`
+      : `${name} is switched off${moved ? `: its ${moved} waiting ${rs} are removed from the queue` : ""}, and nothing new is queued for it. Its finished runs stay in History.`;
     poll();
   } catch (e) { t.checked = !on; t.disabled = false; if (err) err.textContent = "Couldn't switch it: " + e.message; }
 });

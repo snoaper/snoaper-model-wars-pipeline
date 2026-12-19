@@ -2,16 +2,19 @@
 
 The list fills itself: a model is on it once discovery has found it or a job names it. Switching a model off means
 it's no longer worked on:
-- its queued rounds are skipped (kept, not deleted, so switching it back on picks them up again);
+- its rounds waiting in the queue are removed from it (cancelled, with OFF_NOTE as the reason). Its finished runs,
+  their results and History aren't touched;
 - discovery doesn't test it or queue rounds for it;
 - a round of it that's already running finishes.
+Switching it back on puts the rounds the switch removed back in the queue, in their old places.
 
 The models switched off are the setting models_off in data/settings.json: discovery's name for a model it found
 (flint-1.1), or the model id for one queued by hand (qwen4:35b-a3b).
 """
-from . import config
+from . import config, queue
 
 DISCOVERY_SOURCES = ("discovery test: ", "discovery: ")
+OFF_NOTE = "removed from the queue: its model is switched off in Models"
 
 
 def off():
@@ -60,6 +63,49 @@ def checker():
         return lambda job: False
     names = by_model()
     return lambda job: key_of(job, names) in switched or job["model"] in switched
+
+
+def remove_rounds():
+    """Take every waiting round of a switched-off model out of the queue. Returns how many, by Models list entry.
+    Only queued, waiting and blocked rounds: running, finished and History are left alone."""
+    switched_off, names, gone = checker(), by_model(), {}
+    with queue.connect() as db:
+        jobs = db.execute("SELECT * FROM jobs WHERE status IN ('queued', 'waiting', 'blocked')").fetchall()
+    for j in jobs:
+        if switched_off(j):
+            queue.finish(j["id"], "cancelled", OFF_NOTE)
+            k = key_of(j, names)
+            gone[k] = gone.get(k, 0) + 1
+    return gone
+
+
+def restore_rounds(key):
+    """Put back the rounds the switch took out of the queue for this model (Models list entry). Returns how many.
+    A round already queued again some other way isn't doubled."""
+    names = by_model()
+    with queue.connect() as db:
+        removed = db.execute("SELECT * FROM jobs WHERE status = 'cancelled' AND detail = ?", (OFF_NOTE,)).fetchall()
+        back = 0
+        for j in removed:
+            if key_of(j, names) != key and j["model"] != key:
+                continue
+            twin = db.execute("SELECT 1 FROM jobs WHERE id != ? AND model = ? AND engine = ? AND effort = ?"
+                              " AND prompt_sha256 = ? AND status IN ('queued', 'waiting', 'running', 'held')",
+                              (j["id"], j["model"], j["engine"], j["effort"], j["prompt_sha256"])).fetchone()
+            if twin:
+                continue
+            db.execute("UPDATE jobs SET status = 'queued', detail = NULL, finished_at = NULL, not_before = 0 WHERE id = ?",
+                       (j["id"],))
+            queue._event(db, j["id"], "back in the queue", "its model was switched back on in Models")
+            back += 1
+    return back
+
+
+def switch(key, on):
+    """The Models list's switch: save it, then take the model's rounds out of the queue or put them back.
+    Returns how many rounds moved."""
+    set_on(key, on)
+    return restore_rounds(str(key).strip()) if on else sum(remove_rounds().values())
 
 
 def is_off(key=None, model_id=None):

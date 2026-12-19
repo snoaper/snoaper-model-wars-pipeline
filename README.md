@@ -112,7 +112,8 @@ everything there:
   that choice up on your Mac, filled in with your pipeline's folder and what's set now. Nothing secret goes in it.
   The words are in [docs/setup-prompts/](docs/setup-prompts/).
 - **Models** (its own button, beside Settings). Every model the pipeline is working on, filled in by itself. Switch one
-  off and it's no longer worked on: its queued rounds are skipped and nothing new is queued for it.
+  off and it's no longer worked on: its rounds are removed from the queue and nothing new is queued for it. Its
+  finished runs stay in History. Switch it back on and the rounds return.
 - **Sign-ins.** A Hugging Face token is optional; you only need it to download models that need a Hugging Face
   account. Tokens, like the upload token, go straight into the macOS Keychain. They're never written to a file and
   never shown again.

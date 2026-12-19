@@ -950,12 +950,12 @@ def act(path, body):
         return (200, out) if ok else (400, {"error": out})
     if path == "/api/models/switch":
         try:
-            models.set_on(body.get("key"), body.get("on"))
+            moved = models.switch(body.get("key"), body.get("on"))
         except ValueError as e:
             return 400, {"error": str(e)}
         with _cache_lock:
             _cache.clear()   # the queue and discovery views show the switch at once
-        return 200, models_list()
+        return 200, dict(models_list(), moved=moved)
     if path == "/api/models/delete":
         ok, why = delete_model(body.get("engine"), body.get("id") or "")
         return (200, {"ok": True}) if ok else (409, {"error": why})
