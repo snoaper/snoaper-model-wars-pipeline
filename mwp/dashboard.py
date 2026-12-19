@@ -188,8 +188,36 @@ def settings_view():
                          "fingerprint": st["upload_token_sha256"] if up_set else None,
                          "set_at": st["upload_token_set_at"] if up_set else None},
         "hf_token": {"set": keychain.has(keychain.HF_SERVICE, keychain.HF_ACCOUNT), "set_at": st["hf_token_set_at"]},
+        "frontier": frontier_view(),
         "schedule_installed": bool(schedule_info().get("installed")),
     }
+
+
+def frontier_view():
+    """The ChatGPT, Claude and Google sign-ins: whether each is signed in (checked at most every 20 seconds) and any
+    sign-in under way. No secret is ever included."""
+    from . import frontier
+    st = cached("frontier", 20, lambda: {p: frontier.status(p) for p in frontier.PROVIDERS})
+    if "error" in st:
+        return {}
+    return {p: dict(st[p], session=frontier.session(p)) for p in frontier.PROVIDERS}
+
+
+def frontier_action(provider, what, body):
+    from . import frontier
+    if provider not in frontier.PROVIDERS:
+        return False, "unknown provider"
+    if what == "sign-in":
+        ok, why = frontier.sign_in(provider)
+    elif what == "code":
+        ok, why = frontier.send_code(provider, body.get("code"))
+    elif what == "cancel":
+        ok, why = frontier.cancel(provider)
+    else:
+        ok, why = frontier.sign_out(provider)
+    with _cache_lock:
+        _cache.pop("frontier", None)
+    return (True, settings_view()) if ok else (False, why)
 
 
 def _check_url(name, v):
@@ -944,6 +972,10 @@ def act(path, body):
         from . import cloudflare
         ok, why = cloudflare.pick_account(str(body.get("id") or ""))
         return (200, cloudflare.status()) if ok else (400, {"error": why})
+    m = re.fullmatch(r"/api/frontier/(chatgpt|claude|google)/(sign-in|code|cancel|sign-out)", path)
+    if m:
+        ok, out = frontier_action(m.group(1), m.group(2), body)
+        return (200, out) if ok else (409, {"error": out})
     m = re.fullmatch(r"/api/settings/(upload|hf)-token", path)
     if m:
         ok, out = token_action(m.group(1), body)

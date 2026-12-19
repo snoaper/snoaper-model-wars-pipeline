@@ -227,6 +227,7 @@ dialog.sdlg::backdrop{background:rgba(8,12,20,.55)}
 .srow > div:first-child{flex:1 1 300px;display:flex;flex-direction:column;gap:4px}
 .sbtns{display:flex;flex-wrap:wrap;gap:8px}
 .stok{display:flex;flex-wrap:wrap;gap:8px;width:100%}
+.frsign{display:flex;flex-direction:column;align-items:flex-start;gap:8px;width:100%}
 .stok input{flex:1 1 260px}
 .fpbox{width:100%;display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--tile)}
 .fpbox .mono{word-break:break-all}
@@ -964,6 +965,61 @@ function uploadToken() {
   return up;
 }
 
+// ---------- Frontier sign-ins: ChatGPT, Claude and Google, each through its own program ----------
+
+let frTimer = null;
+function frontierRows() {
+  const F = SET.frontier || {};
+  return ["chatgpt", "claude", "google"].map(p => {
+    const f = F[p]; if (!f) return "";
+    const s = f.session, busy = !!(s && (s.state === "starting" || s.state === "waiting"));
+    const chip = f.signed_in ? `<span class="chip c-green">Signed in</span>`
+      : busy ? `<span class="chip c-amber">Signing in …</span>`
+      : f.installed ? `<span class="chip c-grey">Not signed in</span>` : `<span class="chip c-grey">Not on this Mac</span>`;
+    const btn = busy ? `<button type="button" class="plain" data-sact="fr-cancel" data-p="${p}">Cancel</button>`
+      : f.signed_in ? `<button type="button" class="del" data-sact="fr-sign-out" data-p="${p}">Sign out</button>`
+      : f.installed ? `<button type="button" class="plain" data-sact="fr-sign-in" data-p="${p}">Sign in</button>` : "";
+    let row = `<div class="srow"><div><strong>${esc(f.name)} <span class="muted" style="font-weight:500">(${esc(f.cli)})</span></strong>
+      <span class="note">${esc(f.note)}</span>
+      <span class="small">${chip}${f.detail && !busy ? " · " + esc(f.detail) : ""}</span></div>
+      <div class="sbtns">${btn}</div>`;
+    if (s && (busy || s.state === "failed")) {
+      row += `<div class="frsign"><span class="small" role="status">${esc(s.message || "")}</span>`;
+      if (busy && s.url) row += `<a class="small" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Open the sign-in page</a>`;
+      if (busy && s.takes_code) row += `<span class="stok"><label class="sr" for="fr-code-${p}">Code from the sign-in page</label><input id="fr-code-${p}" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the code, if the page shows one">
+        <button type="button" class="plain" data-sact="fr-code" data-p="${p}">Send code</button></span>`;
+      row += `</div>`;
+    }
+    return row + `</div>`;
+  }).join("");
+}
+
+function frontierBusy() {
+  return Object.values(SET.frontier || {}).some(f => f.session && (f.session.state === "starting" || f.session.state === "waiting"));
+}
+
+async function frontierPoll() {
+  clearTimeout(frTimer);
+  if (!$("settings").open || !frontierBusy()) return;
+  frTimer = setTimeout(async () => {
+    try {
+      const r = await fetch("/api/settings", {cache: "no-store"});
+      if (r.ok) {
+        const next = await r.json(), was = JSON.stringify(SET.frontier);
+        SET.frontier = next.frontier;
+        if (JSON.stringify(SET.frontier) !== was) {
+          const keep = {};
+          document.querySelectorAll('[id^="fr-code-"]').forEach(i => { keep[i.id] = i.value; });
+          redrawSignins();
+          for (const [id, v] of Object.entries(keep)) { const i = $(id); if (i) i.value = v; }
+          for (const f of Object.values(SET.frontier || {})) if (f.session && f.session.state === "done") toast(f.session.message);
+        }
+      }
+    } catch (e) { /* try again on the next tick */ }
+    frontierPoll();
+  }, 2000);
+}
+
 function signins() {
   const h = SET.hf_token;
   let hf = `<div class="srow"><div><strong>Hugging Face token <span class="muted" style="font-weight:500">(optional)</span></strong>
@@ -973,7 +1029,7 @@ function signins() {
   if (setMode.hf === "own") hf += `<div class="stok"><label class="sr" for="tok-hf">Hugging Face token</label><input id="tok-hf" type="password" autocomplete="off" spellcheck="false" placeholder="hf_…">
       <button type="button" class="plain" data-sact="hf-save">Save token</button><button type="button" class="plain" data-sact="hf-cancel">Cancel</button></div>`;
   hf += `</div>`;
-  return hf;
+  return frontierRows() + hf;
 }
 
 // ---------- Publishing: where results go ----------
@@ -1193,6 +1249,15 @@ $("settings").addEventListener("click", async (ev) => {
     }
     if (a === "hf-save") { const i = $("tok-hf"); SET = await post("/api/settings/hf-token", {token: i.value}); i.value = ""; setMode.hf = null; toast("Hugging Face token saved in the Keychain"); }
     if (a === "hf-remove") { SET = await post("/api/settings/hf-token", {remove: true}); toast("Hugging Face token removed"); }
+    if (a.startsWith("fr-")) {
+      const p = b.dataset.p, what = a.slice(3), body = {};
+      if (what === "code") { const i = $("fr-code-" + p); body.code = i ? i.value : ""; if (i) i.value = ""; }
+      SET = await post(`/api/frontier/${p}/${what}`, body);
+      if (what === "sign-out") toast("Signed out");
+      if (what === "code") toast("Code sent");
+      redrawSignins(); frontierPoll();
+      return;
+    }
     redrawSignins();
     poll();
   } catch (e) { if (err) err.textContent = e.message; }
