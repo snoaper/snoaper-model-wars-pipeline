@@ -240,6 +240,8 @@ def retry(job_id, top=False):
         return None, f"job #{job_id} is already {job['status']}"
     update(job_id, event="retry", note=f"was {job['status']}", status="queued", detail=None, attempts=0,
            not_before=0, run_id=None, run_dir=None, bundle=None, result=None, upload=None)
+    if job["prompt_file"] and Path(job["prompt_file"]).is_file():
+        refresh_prompt(job["prompt_file"])   # run what the round asks now, not the wording it last ran with
     if top:
         move(job_id, "top")
     return job_id, None

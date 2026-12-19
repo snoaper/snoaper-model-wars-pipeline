@@ -1,13 +1,16 @@
 <!doctype html>
-<!-- A stand-in build for tests/checks_test.py: a corrugated sheet, 7 V folds 12 mm deep (14 legs of 15 mm: the whole 210 mm). ?wrong claims twice the
-     load its beam calculation gives, as a weak build might. -->
+<!-- A stand-in build for tests/checks_test.py: five sheets across 100 mm, four corrugated (7 V folds 12 mm deep: 14 legs
+     of 15 mm, the whole 210 mm) and one left flat. ?wrong claims twice the load its beam calculation gives, as a weak
+     build might; ?four uses only four sheets. -->
 <html><body><span id="max-load"></span>
 <script>
-const wrong = location.search.includes("wrong"), T = 0.1;
-const pts = [[0, 0]];
+const wrong = location.search.includes("wrong"), four = location.search.includes("four"), T = 0.1;
+const corr = [[0, 0]];
 let x = 0;
-for (let i = 0; i < 7; i++) { x += 9; pts.push([x, 12]); x += 9; pts.push([x, 0]); }
-function load(p) {
+for (let i = 0; i < 7; i++) { x += 9; corr.push([x, 12]); x += 9; corr.push([x, 0]); }
+const flat = [[0, 0], [210, 0]];
+const sections = four ? [corr, corr, corr, corr] : [corr, corr, corr, corr, flat];
+function sheet(p) {
   let A = 0, Ay = 0; const segs = [];
   for (let i = 1; i < p.length; i++) {
     const [x1, y1] = p[i - 1], [x2, y2] = p[i], L = Math.hypot(x2 - x1, y2 - y1);
@@ -16,10 +19,11 @@ function load(p) {
   const yb = Ay / A;
   let I = 0;
   for (const [L, ym, dy] of segs) I += T * L * (ym - yb) ** 2 + T * L * dy * dy / 12 + L * T ** 3 * (1 - (dy / L) ** 2) / 12;
-  const c = Math.max(...p.map(([, y]) => Math.abs(y - yb))) + T / 2;
-  return 4 * 30 * I / (c * 200) / 9.81 * 1000;
+  return {I, c: Math.max(...p.map(([, y]) => Math.abs(y - yb))) + T / 2};
 }
-const grams = load(pts) * (wrong ? 2 : 1);
+const s = sections.map(sheet);
+const newtons = 4 * 30 * s.reduce((a, b) => a + b.I, 0) / (Math.max(...s.map((v) => v.c)) * 100);
+const grams = newtons / 9.81 * 1000 * (wrong ? 2 : 1);
 document.getElementById("max-load").textContent = Math.round(grams) + " g";
-window.modelWars = {design: () => ({section: pts, maxLoadGrams: grams})};
+window.modelWars = {design: () => ({sections, maxLoadGrams: grams})};
 </script></body></html>

@@ -52,6 +52,11 @@ try:
         check(f"{rnd}: a wrong build fails the checks it should ({', '.join(must_fail)})",
               bad.get("ok") and all(any(w in f for f in failed_names) for w in must_fail) and bad["passed"] < bad["total"],
               bad.get("why") or failed_names)
+    four = checks.run(BASE + "single-sheet-paper-bridge.html?four", "single-sheet-paper-bridge")
+    four_failed = [i["name"] for i in four.get("items", []) if not i["pass"]]
+    check("single-sheet-paper-bridge: a bridge of four sheets instead of five fails the sheet check and the 100 g check",
+          four.get("ok") and any("five sheets" in f for f in four_failed) and any("100 g" in f for f in four_failed)
+          and not any("matches the beam" in f for f in four_failed), four.get("why") or four_failed)
     gone = checks.run(BASE + "no-such-page.html", "ball-launcher-physics")
     check("a page without window.modelWars fails every check, saying so", gone.get("ok") and gone["passed"] == 0
           and gone["total"] == 5 and all("window.modelWars" in i["got"] for i in gone["items"]), gone)

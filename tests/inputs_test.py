@@ -116,6 +116,10 @@ try:
           changed.get("refreshed") == {"ball": [waiting]}
           and queue.get(waiting)["prompt_text"] == (prompts.SITE_DIR / "ball.md").read_text() != old_text
           and queue.get(started)["prompt_text"] == old_text, changed)
+    again, why = queue.retry(started)
+    check("a finished job put back in the queue runs the round's current wording, not the one it last ran",
+          again == started and queue.get(started)["prompt_text"] == (prompts.SITE_DIR / "ball.md").read_text() != old_text,
+          why)
     meta2, _ = run.load_prompt(prompts.SITE_DIR / "ball.md")
     check("a changed starter file counts as a changed prompt", changed["changed"] == ["ball"]
           and meta2["inputs_sha256"] != meta["inputs_sha256"]
