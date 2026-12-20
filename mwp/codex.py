@@ -74,13 +74,13 @@ wire_api = "responses"
     return home
 
 
-def write_home_chatgpt(run_dir, model_id, effort):
-    """Codex's settings for a ChatGPT run: OpenAI's own provider, signed in with the ChatGPT sign-in from Settings
-    (a copy of it in the run's Codex folder, deleted with the run), the same switched-off features and tools."""
+def write_home_chatgpt(run_dir, model_id, effort, account=None):
+    """Codex's settings for a ChatGPT run: OpenAI's own provider, signed in with the account's ChatGPT sign-in from
+    Settings (a copy of it in the run's Codex folder, deleted with the run), the same switched-off features and tools."""
     from . import frontier
     home = Path(run_dir) / "codex-home"
     home.mkdir(parents=True, exist_ok=True)
-    src = frontier.codex_home() / "auth.json"
+    src = frontier.codex_home(account or "chatgpt") / "auth.json"
     if not src.is_file():
         raise FileNotFoundError("ChatGPT isn't signed in: sign in under Settings > Sign-ins")
     shutil.copyfile(src, home / "auth.json")
@@ -114,11 +114,12 @@ enabled = false
     return home
 
 
-def keep_refreshed_sign_in(run_dir):
-    """Codex refreshes the ChatGPT sign-in while it works: keep the newer one, if the run's copy is still a sign-in
-    (the same account, a later refresh), so the next run starts from it."""
+def keep_refreshed_sign_in(run_dir, account=None):
+    """Codex refreshes the ChatGPT sign-in while it works: keep the newer one for the account the run used, if the
+    run's copy is still a sign-in (the same account, a later refresh), so the next run starts from it."""
     from . import frontier
-    run_copy, kept = Path(run_dir) / "codex-home" / "auth.json", frontier.codex_home() / "auth.json"
+    run_copy = Path(run_dir) / "codex-home" / "auth.json"
+    kept = frontier.codex_home(account or "chatgpt") / "auth.json"
     try:
         new, old = json.loads(run_copy.read_text()), json.loads(kept.read_text())
     except (OSError, ValueError):

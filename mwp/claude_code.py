@@ -128,13 +128,14 @@ def env(run_dir, gate_port, token_fd):
 
 
 def run(run_dir, prompt_text, model_id, effort, gate_port, timeout_s, events_path, final_path, stderr_path,
-        idle_s=None, activity=None, counter=None, token=None):
+        idle_s=None, activity=None, counter=None, token=None, account=None):
     """Run one Claude Code turn in the sandbox. Returns timing and the result event, in the shape codex.run returns
     (turn_completed is Claude Code's result when it succeeded, turn_failed when it reported an error)."""
     run_dir = Path(os.path.realpath(run_dir))
     (run_dir / "claude-config").mkdir(parents=True, exist_ok=True)
     cmd = sandbox.wrap(run_dir, argv(model_id, effort))
-    secret = token if token is not None else (frontier.claude_token() or "")
+    account = account or "claude"
+    secret = token if token is not None else (frontier.claude_token(account) or "")
     rfd, wfd = os.pipe()
     os.write(wfd, secret.encode())   # far below a pipe's buffer, so this never blocks
     os.close(wfd)
@@ -197,7 +198,7 @@ def run(run_dir, prompt_text, model_id, effort, gate_port, timeout_s, events_pat
                                                          "apiKeySource", "claude_code_version", "effort")}
             elif kind == "rate_limit_event":
                 try:
-                    usage.note_claude(ev.get("rate_limit_info"), model=model_id)   # the plan's limits, for Settings
+                    usage.note_claude(ev.get("rate_limit_info"), model=model_id, account=account)   # for Settings
                 except OSError:
                     pass
             elif kind == "result":

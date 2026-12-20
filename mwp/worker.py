@@ -262,6 +262,31 @@ def run_one(job, q, log=stamp):
         when = dt.datetime.fromtimestamp(until).strftime("%H:%M on %-d %B")
         reason = (f"{job['engine']} refused its sign-in: sign in again under Settings > Sign-ins (tried again at {when})"
                   if limit.get("sign_in") else f"the {job['engine']} plan's usage limit was reached; waiting until {when}")
+        # Several accounts: only the one the run used waits. If another is free, the round is redone on it now.
+        account = record.get("account") or job["engine"]
+        other = None
+        try:
+            from . import frontier, usage
+            several = len(frontier.accounts(job["engine"])) > 1
+            usage.hold_account(account, until, reason)
+            if several:
+                other = usage.pick_account(job["engine"], job["model"])
+        except Exception as e:
+            log(f"couldn't hold the account or look for another ({type(e).__name__}: {e})")
+        if other and other.get("account") and other["account"] != account:
+            label = next((a["label"] for a in frontier.accounts(job["engine"]) if a["id"] == account), account)
+            moved = f"{label}: {reason}; redoing it on {other['label']}"
+            queue.update(job["id"], event="plan limit", note=limit.get("message"), status="queued", not_before=0,
+                         attempts=max(0, attempt - 1), worker_pid=None, detail=moved)
+            queue.move(job["id"], "top")
+            live.end("waiting", moved, job_id=job["id"])
+            log(f"job #{job['id']}: {moved}")
+            return "waiting"
+        if other and other.get("low"):
+            until = min(until, float(other["low"]["resets_at"]))   # the first account that's free again
+            when = dt.datetime.fromtimestamp(until).strftime("%H:%M on %-d %B")
+            reason = f"every signed-in {PLAN_NAMES.get(job['engine'], job['engine'])} account is at its limit, under " \
+                     f"its floor or held; waiting until {when}"
         queue.update(job["id"], event="plan limit", note=limit.get("message"), status="waiting", not_before=until,
                      attempts=max(0, attempt - 1), worker_pid=None, detail=reason)
         held = hold_engine(job["engine"], until, reason, skip=job["id"])
@@ -344,17 +369,27 @@ def below_plan_floor(job, log):
     if (now_job["not_before"] or 0) > time.time():
         return True   # held earlier in this pass, with the rest of its plan
     try:
-        from . import usage
-        low = usage.below_floor(job["engine"], job["model"])
+        from . import frontier, usage
+        several = len(frontier.accounts(job["engine"])) > 1
+        pick = usage.pick_account(job["engine"], job["model"])
     except Exception as e:
         log(f"couldn't read the {PLAN_NAMES[job['engine']]} plan's usage ({type(e).__name__}: {e}); running anyway")
         return False
-    if not low:
-        return False
+    low = pick.get("low")
+    if pick.get("account") or not low:
+        return False   # an account is free (or none is signed in, which the run itself reports)
     until = float(low["resets_at"])
     when = dt.datetime.fromtimestamp(until).strftime("%H:%M on %-d %B")
-    reason = (f"the {PLAN_NAMES[job['engine']]} plan has {low['left_pct']:g}% left ({low['window']}), under the "
-              f"{low['floor']:g}% kept back in Settings; waiting until {when}")
+    if low.get("held"):
+        what = f"{low['label']}: {low['window']}" if several else low["window"]
+        reason = f"{what}; waiting until {when}" if "waiting until" not in what else what
+    elif several:
+        reason = (f"every signed-in {PLAN_NAMES[job['engine']]} account is under its floor or held; the first is free "
+                  f"again at {when} ({low['label']}: {low['left_pct']:g}% left in {low['window']}, under its "
+                  f"{low['floor']:g}%)")
+    else:
+        reason = (f"the {PLAN_NAMES[job['engine']]} plan has {low['left_pct']:g}% left ({low['window']}), under the "
+                  f"{low['floor']:g}% kept back in Settings; waiting until {when}")
     queue.update(job["id"], event="usage floor", status="waiting", not_before=until, detail=reason)
     held = hold_engine(job["engine"], until, reason, skip=job["id"], model=job["model"] if low["model_only"] else None)
     log(f"job #{job['id']}: {reason}" + (f" ({held} more wait too)" if held else ""))

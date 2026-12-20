@@ -117,6 +117,20 @@ DELIVERY = ("Deliver the finished work so it can be put online as it is: a self-
             "it linked by relative paths. No build step, no external requests, no paid services.")
 
 
+def pick_run_account(engine, model_id, log=print):
+    """The account a frontier run uses: of a plan's signed-in accounts that aren't under their floor or held, the one
+    whose usage resets soonest (usage.pick_account). If none is free (the worker checks before a job starts, so only
+    when that changed since), the first signed-in one, so the run meets the limit and is held as before."""
+    from . import frontier, usage
+    if len(frontier.accounts(engine)) == 1:
+        return engine   # one account: nothing to choose
+    pick = usage.pick_account(engine, model_id)
+    acct = pick["account"] or next((a["id"] for a in frontier.accounts(engine) if frontier.has_sign_in(a["id"])), engine)
+    if len(frontier.accounts(engine)) > 1:
+        log(f"account: {pick.get('label') or acct} ({pick['why']})")
+    return acct
+
+
 def start_watch(hosted):
     """Start watching for other work on the Mac while a local run builds (quiet.RunWatch); None for a hosted run.
     (Module-level on purpose: inside run_job, `quiet` is the machine-quiet check it was given, not this module.)"""
@@ -256,8 +270,12 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         except Exception:
             live.step("loaded")
 
+        account = None
+        if hosted:
+            account = pick_run_account(eng.NAME, model_id, log)
+            record["account"] = account   # the id only (chatgpt-2): its name in Settings stays on this Mac
         if eng.NAME == "chatgpt":
-            codex.write_home_chatgpt(run_dir, model_id, effort)
+            codex.write_home_chatgpt(run_dir, model_id, effort, account=account)
         elif not hosted:
             entry = codex.model_entry(model_id, model["name"], placement.get("context_length") or model["context_length"],
                                       efforts)
@@ -315,7 +333,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                 result = claude_code.run(run_dir, prompt_text, model_id, effort, config.PROXY_PORT, limit_s,
                                          bundle / "events.jsonl", run_dir / "final-message.txt",
                                          bundle / "claude-stderr.log", idle_s=config.IDLE_STOP_MIN * 60,
-                                         activity=lambda: proxy.last_activity, counter=counter)
+                                         activity=lambda: proxy.last_activity, counter=counter, account=account)
             else:
                 # SSL_CERT_FILE: one of Codex's clients (its ChatGPT workspace routing) loads trusted certificates
                 # through the Keychain service, which the sandbox keeps closed; it reads the system's file instead.
@@ -335,7 +353,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             if eng.NAME == "chatgpt":
                 # Keep a refreshed sign-in, then take the run's copy away now, whatever happens to the sandbox.
                 try:
-                    codex.keep_refreshed_sign_in(run_dir)
+                    codex.keep_refreshed_sign_in(run_dir, account=account)
                 finally:
                     (run_dir / "codex-home" / "auth.json").unlink(missing_ok=True)
 
@@ -635,7 +653,8 @@ def ledger_facts(record):
             "tokens": {"input": t.get("input"), "output": t.get("output"), "total": t.get("total")},
             "cost_usd": (record.get("cost") or {}).get("api_equivalent_usd"),
             "price_source": (record.get("cost") or {}).get("price_source"),
-            "elapsed_seconds": (record.get("timing") or {}).get("elapsed_seconds")}
+            "elapsed_seconds": (record.get("timing") or {}).get("elapsed_seconds"),
+            **({"account": record["account"]} if record.get("account") else {})}
 
 
 def purge(run_dir, eng):

@@ -62,7 +62,7 @@ def is_up():
     try:
         api("GET", "/api/version", timeout=3)
         return True
-    except EngineError:
+    except (EngineError, OSError):   # OSError: a server still starting (or stopping) that doesn't answer in time
         return False
 
 

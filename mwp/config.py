@@ -47,6 +47,11 @@ DEFAULT_SETTINGS = {
     "usage_floor_chatgpt": 10,              # a frontier plan's models aren't used once less than this share of any of
     "usage_floor_claude": 10,               # its usage windows is left (percent; 0 uses all of it): its jobs wait
     "usage_floor_google": 10,               # until that window resets
+    "accounts": {},                         # more accounts for a plan: {"chatgpt": ["chatgpt-2", ...]} (the first one is
+                                            # the plan's own name and is always there)
+    "account_labels": {},                   # {"chatgpt-2": "Work"}: names shown in Settings
+    "usage_floors": {},                     # {"chatgpt-2": 10}: the floor of each account after the first
+    "account_signed_in_at": {},             # {"claude-2": "2026-12-20T15:00:00"}: Claude's second and later sign-ins
     "only_when_quiet": True,                # a round starts only when the Mac has the GPU (and CPU) to itself, so its
                                             # timings are genuine. False: rounds run alongside other work, and their
                                             # record and card say the Mac was busy.

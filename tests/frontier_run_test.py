@@ -186,7 +186,7 @@ check("...and without shapes, only this Mac's own",
 
 # ---------- a Claude run, start to finish ----------
 frontier.status = lambda provider: {"provider": provider, "signed_in": True, "installed": True}
-frontier.claude_token = lambda: TOKEN
+frontier.claude_token = lambda account="claude": TOKEN
 real_models = hosted.models
 
 

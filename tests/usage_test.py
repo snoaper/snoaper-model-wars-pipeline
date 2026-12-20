@@ -123,8 +123,8 @@ check("tokens: a missing ledger is all zeros",
 
 # ---------- the view, the cache and what reaches the page ----------
 calls = []
-usage.chatgpt = lambda: calls.append(1) or {"windows": [], "as_of": 1}
-usage.google = lambda: (_ for _ in ()).throw(RuntimeError("refresh_token=abc123 was rejected"))
+usage.chatgpt = lambda account="chatgpt": calls.append(1) or {"windows": [], "as_of": 1}
+usage.google = lambda account="google": (_ for _ in ()).throw(RuntimeError("refresh_token=abc123 was rejected"))
 usage.huggingface = lambda: {"account": "someone", "plan": "Free"}
 v = usage.view({"chatgpt": True, "claude": False, "google": True}, hf_set=True)
 check("view: only accounts in use are read", set(v) == {"chatgpt", "google", "huggingface"}, set(v))
@@ -137,7 +137,7 @@ check("view: Refresh reads it again", len(calls) == 2, calls)
 usage.forget("chatgpt")
 usage.view({"chatgpt": True}, hf_set=False)
 check("view: after a sign-out it's read again", len(calls) == 3, calls)
-usage.google = lambda: (_ for _ in ()).throw(OSError("Antigravity isn't on this Mac"))
+usage.google = lambda account="google": (_ for _ in ()).throw(OSError("Antigravity isn't on this Mac"))
 check("view: a plain error is shown as it is",
       usage.view({"google": True}, hf_set=False, fresh=True)["google"]["error"] == "Antigravity isn't on this Mac")
 
@@ -174,7 +174,7 @@ check("floor: ChatGPT's own windows apply to every model; another limit to the m
       "model" not in cw[0] and cw[2]["model"] == "GPT-6.3 Astra", cw)
 
 # the worker holds the plan's jobs (or only the model's)
-from mwp import config, dashboard, queue, worker  # noqa: E402
+from mwp import config, dashboard, frontier, queue, worker  # noqa: E402
 config.ensure_dirs()
 pf = TMP / "p.md"
 pf.write_text("---\nid: p\ncategory: games\ntitle: P\n---\nMake a page.\n")
@@ -185,8 +185,9 @@ b, _ = queue.add("claude-fable-5-2", str(pf2), "high", engine="claude")
 c, _ = queue.add("claude-mythos-5-2", str(pf), "high", engine="claude")
 g, _ = queue.add("gpt-6.3-astra", str(pf), "high", engine="chatgpt")
 lines = []
-real = usage.below_floor
-usage.below_floor = lambda engine, model: ({"window": "This week, Claude Fable 5.2's own limit", "left_pct": 6.0, "floor": 10.0,
+real, real_signed = usage.below_floor, frontier.has_sign_in
+frontier.has_sign_in = lambda account: True   # the stand-in plans are signed in
+usage.below_floor = lambda engine, model, **k: ({"window": "This week, Claude Fable 5.2's own limit", "left_pct": 6.0, "floor": 10.0,
                                             "resets_at": time.time() + 7200, "model_only": True}
                                            if engine == "claude" and model == "claude-fable-5-2" else None)
 check("worker: a job under its floor doesn't start", worker.below_plan_floor(queue.get(a), lines.append) is True)
@@ -200,14 +201,14 @@ check("...a job already held is skipped without a second look", worker.below_pla
 check("...jobs over their floor, and local models, start", worker.below_plan_floor(queue.get(c), lines.append) is False
       and worker.below_plan_floor(queue.get(g), lines.append) is False
       and worker.below_plan_floor(dict(queue.get(g), engine="ollama"), lines.append) is False)
-usage.below_floor = lambda engine, model: {"window": "This week", "left_pct": 3.0, "floor": 10.0,
+usage.below_floor = lambda engine, model, **k: {"window": "This week", "left_pct": 3.0, "floor": 10.0,
                                            "resets_at": time.time() + 9000, "model_only": False}
 worker.below_plan_floor(queue.get(c), lines.append)
 check("...a plan-wide window holds all of that plan's jobs, not another plan's",
       queue.get(c)["not_before"] > time.time() + 8000 and not queue.get(g)["not_before"])
-usage.below_floor = lambda engine, model: (_ for _ in ()).throw(RuntimeError("no reading"))
+usage.below_floor = lambda engine, model, **k: (_ for _ in ()).throw(RuntimeError("no reading"))
 check("...a reading that breaks lets the job run", worker.below_plan_floor(queue.get(g), lines.append) is False)
-usage.below_floor = real
+usage.below_floor, frontier.has_sign_in = real, real_signed
 
 # the setting
 ok, out = dashboard.save_settings({"usage_floor_claude": 25})

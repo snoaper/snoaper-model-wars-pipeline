@@ -8,6 +8,10 @@
 - Hugging Face: the account and the token's name and permission (whoami), never the token itself.
 - Tokens used: every run's tokens from the ledger, for each plan: today, the last 7 days and all time.
 
+A plan can have several accounts (frontier.accounts): each has its own reading, floor and tokens used, keyed by its
+account id (the first account's id is the plan's name, so "chatgpt" is still ChatGPT's first account). A run uses the
+signed-in account whose usage resets soonest, of those not under their floor or held (pick_account).
+
 Nothing here returns a sign-in or a token.
 """
 import datetime as dt
@@ -24,7 +28,8 @@ import urllib.request
 from . import config, frontier, keychain
 
 TTL_S = 300
-CLAUDE_FILE = frontier.ROOT / "claude" / "usage.json"
+CLAUDE_FILE = frontier.ROOT / "claude" / "usage.json"   # the first Claude account's; claude_file() for any
+HOLDS_FILE = frontier.ROOT / "holds.json"               # accounts held back after a limit or a refused sign-in
 PLANS = {"free": "Free", "go": "Go", "plus": "Plus", "pro": "Pro", "promax": "Pro Max", "team": "Team",
          "business": "Business", "enterprise": "Enterprise", "edu": "Edu"}
 WINDOWS = {"five_hour": "5-hour window", "seven_day": "This week", "seven_day_opus": "This week, Opus models",
@@ -79,10 +84,10 @@ def forget(key):
 
 # ---------- ChatGPT, through Codex ----------
 
-def _codex_rate_limits(timeout=25):
-    """Codex's account/rateLimits/read answer, asked of its app server with the pipeline's ChatGPT sign-in."""
-    p = subprocess.Popen([str(frontier.program("chatgpt")), "app-server"], env=frontier.env("chatgpt"),
-                         cwd=str(frontier.codex_home()), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+def _codex_rate_limits(timeout=25, account="chatgpt"):
+    """Codex's account/rateLimits/read answer, asked of its app server with one of the pipeline's ChatGPT sign-ins."""
+    p = subprocess.Popen([str(frontier.program("chatgpt")), "app-server"], env=frontier.env(account),
+                         cwd=str(frontier.codex_home(account)), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, text=True, bufsize=1)
     deadline = time.time() + timeout
 
@@ -150,21 +155,26 @@ def chatgpt_from(r):
             "as_of": time.time(), "from": "ChatGPT, through Codex"}
 
 
-def chatgpt():
-    return chatgpt_from(_codex_rate_limits())
+def chatgpt(account="chatgpt"):
+    return chatgpt_from(_codex_rate_limits(account=account))
 
 
 # ---------- Claude, from Claude Code's own reports during runs ----------
 
-def note_claude(info, at=None, model=None):
+def claude_file(account="claude"):
+    return CLAUDE_FILE if account == "claude" else frontier.account_dir(account) / "usage.json"
+
+
+def note_claude(info, at=None, model=None, account="claude"):
     """Keep the plan's limits that Claude Code reported in a run (its rate_limit_event's rate_limit_info), with the
-    model the run used: a limit some models have to themselves is that model's."""
+    model the run used: a limit some models have to themselves is that model's. Kept for the account the run used."""
     if not isinstance(info, dict):
         return
-    CLAUDE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = CLAUDE_FILE.with_suffix(".tmp")
+    path = claude_file(account)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps({"at": at or time.time(), "info": info, "model": model}))
-    os.replace(tmp, CLAUDE_FILE)
+    os.replace(tmp, path)
 
 
 def model_name(model_id):
@@ -182,9 +192,9 @@ def _pct(u):
     return round(u * 100 if u <= 1 else u, 1)
 
 
-def claude():
+def claude(account="claude"):
     try:
-        d = json.loads(CLAUDE_FILE.read_text())
+        d = json.loads(claude_file(account).read_text())
     except (OSError, ValueError):
         return {"windows": [], "as_of": None, "from": None,
                 "note": "Shows after the first Claude run: Claude Code reports the plan's limits while it runs."}
@@ -285,10 +295,10 @@ def quota_windows(data, limit=12):
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
-def google():
+def google(account="google"):
     prog = frontier.program("google")
-    run = lambda *a: subprocess.run([str(prog), "usage", *a], env=frontier.env("google"),
-                                    cwd=str(frontier.google_home()), capture_output=True, text=True, timeout=40)
+    run = lambda *a: subprocess.run([str(prog), "usage", *a], env=frontier.env(account),
+                                    cwd=str(frontier.google_home(account)), capture_output=True, text=True, timeout=40)
     r = run("--json")
     if r.returncode != 0:
         lines = [l.strip() for l in _ANSI.sub("", r.stderr + r.stdout).splitlines() if l.strip()]
@@ -329,8 +339,9 @@ def huggingface():
 
 # ---------- tokens the pipeline's runs used, from the ledger ----------
 
-def tokens_used(engine, now=None, ledger=None):
-    """{"today", "week", "all"}: each {"runs", "tokens"} for this engine's runs (today is this Mac's calendar day)."""
+def tokens_used(engine, now=None, ledger=None, account=None):
+    """{"today", "week", "all"}: each {"runs", "tokens"} for this engine's runs (today is this Mac's calendar day).
+    With account, only that account's runs (a run from before accounts were kept counts as the first account's)."""
     now = now or time.time()
     path = ledger or config.LEDGER
     runs, figures = {}, {}
@@ -347,7 +358,8 @@ def tokens_used(engine, now=None, ledger=None):
             continue
         if e.get("event") == "figures" and e.get("run_id"):
             figures[e["run_id"]] = (e.get("tokens") or {}).get("total")
-        elif "event" not in e and e.get("engine") == engine and e.get("run_id"):
+        elif "event" not in e and e.get("engine") == engine and e.get("run_id") \
+                and (account is None or (e.get("account") or engine) == account):
             runs[e["run_id"]] = e
     today = dt.datetime.fromtimestamp(now).date()
     out = {k: {"runs": 0, "tokens": 0} for k in ("today", "week", "all")}
@@ -366,9 +378,13 @@ def tokens_used(engine, now=None, ledger=None):
 
 # ---------- the floor: a plan's models aren't used once too little is left ----------
 
-def floor_for(engine):
+def floor_for(account):
+    """An account's floor: Settings' usage_floor_<plan> for a plan's first account, usage_floors for the others."""
+    s = config.settings()
     try:
-        return max(0.0, float(config.settings().get(f"usage_floor_{engine}", 10)))
+        if frontier.is_account(account) and account != frontier.provider_of(account):
+            return max(0.0, float((s.get("usage_floors") or {}).get(account, 10)))
+        return max(0.0, float(s.get(f"usage_floor_{account}", 10)))
     except (TypeError, ValueError):
         return 10.0
 
@@ -382,12 +398,14 @@ def same_model(scope, model):
     return bool(a and b) and (a in b or b in a)
 
 
-def reading(engine):
-    """The plan's usage as Settings shows it (ChatGPT's and Google's kept five minutes; Claude's from its last run)."""
-    if engine == "claude":
-        return claude()
-    fn = {"chatgpt": chatgpt, "google": google}.get(engine)
-    return _cached(engine, fn, False) if fn else {}
+def reading(account):
+    """An account's usage as Settings shows it (ChatGPT's and Google's kept five minutes; Claude's from its last run).
+    account: an account id, or a plan's name for its first account."""
+    p = frontier.provider_of(account) if frontier.is_account(account) else None
+    if p == "claude":
+        return claude(account)
+    fn = {"chatgpt": chatgpt, "google": google}.get(p)
+    return _cached(account, lambda: fn(account), False) if fn else {}
 
 
 def below_floor(engine, model, floor=None, now=None, read=None):
@@ -422,16 +440,97 @@ def below_floor(engine, model, floor=None, now=None, read=None):
     return low
 
 
+# ---------- several accounts: which one a run uses ----------
+
+def _holds():
+    try:
+        d = json.loads(HOLDS_FILE.read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def hold_account(account, until, why):
+    """Keep an account out of runs until `until`: it reached its plan's limit, or its sign-in was refused."""
+    d = {k: v for k, v in _holds().items() if (v or {}).get("until", 0) > time.time()}
+    d[account] = {"until": float(until), "why": str(why)[:300]}
+    HOLDS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = HOLDS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d))
+    os.replace(tmp, HOLDS_FILE)
+
+
+def held(account, now=None):
+    h = _holds().get(account)
+    return h if h and h.get("until", 0) > (time.time() if now is None else now) else None
+
+
+def resets_next(r, model, now):
+    """When an account's usage resets, for choosing between accounts: its longest window's reset (the one with the
+    latest reset that applies to this model, so a weekly allowance counts over a 5-hour one). None if not known."""
+    times = [w.get("resets_at") for w in (r or {}).get("windows") or []
+             if w.get("resets_at") and w["resets_at"] > now and not (w.get("model") and not same_model(w["model"], model))]
+    return max(times) if times else None
+
+
+def pick_account(engine, model, now=None, read=None, signed=None):
+    """The account a run of this plan's model uses: of the signed-in accounts that aren't under their floor or held,
+    the one whose usage resets soonest, so allowance that's about to reset is used first (decided 20 December 2026).
+    An account with no reading yet comes after those with one; on a tie, the earlier account. Returns {"account",
+    "label", "why"}; with none usable, account is None and "low" says when the first of them is free again."""
+    now = time.time() if now is None else now
+    read = read or reading
+    signed = signed or frontier.has_sign_in
+    accts = [a for a in frontier.accounts(engine) if signed(a["id"])]
+    if not accts:
+        return {"account": None, "label": None, "low": None, "why": "no account is signed in"}
+    usable, waits = [], []
+    for i, a in enumerate(accts):
+        h = held(a["id"], now)
+        if h:
+            waits.append({"account": a["id"], "label": a["label"], "window": h["why"], "left_pct": 0.0,
+                          "floor": floor_for(a["id"]), "resets_at": h["until"], "model_only": False, "held": True})
+            continue
+        try:
+            low = below_floor(a["id"], model, now=now, read=read)
+        except Exception:
+            low = None   # no reading: the run goes ahead on it, as with one account
+        if low:
+            waits.append(dict(low, account=a["id"], label=a["label"]))
+            continue
+        usable.append((i, a))
+    if len(usable) > 1:   # more than one to choose from: when each one's usage resets
+        ranked = []
+        for i, a in usable:
+            try:
+                r = read(a["id"]) or {}
+            except Exception:
+                r = {}
+            ranked.append((resets_next(r, model, now) or float("inf"), i, a))
+        usable = ranked
+    else:
+        usable = [(float("inf"), i, a) for i, a in usable]
+    if usable:
+        when, _, a = min(usable)
+        why = (f"{a['label']}: its usage resets soonest" if len(usable) > 1 and when != float("inf")
+               else f"{a['label']}" + (" (the others are under their floor or held)" if waits else ""))
+        return {"account": a["id"], "label": a["label"], "low": None, "why": why}
+    first = min(waits, key=lambda w: w["resets_at"])
+    return {"account": None, "label": None, "low": first, "why": "every signed-in account is under its floor or held"}
+
+
 # ---------- all of it, for Settings ----------
 
 def view(signed_in, hf_set, fresh=False):
-    """signed_in: {"chatgpt": bool, "claude": bool, "google": bool}. Each part is shown only for an account in use.
-    The live readings are asked at the same time, so Settings waits for the slowest one only."""
+    """signed_in: {account id: bool} (a plan's name for its first account). Each part is shown only for an account
+    that's signed in. The live readings are asked at the same time, so Settings waits for the slowest one only."""
     jobs = {}
-    for p, read in (("chatgpt", chatgpt), ("google", google)):
-        if signed_in.get(p):
-            since = (frontier.session(p) or {}).get("ended", 0)
-            jobs[p] = (lambda p=p, read=read, since=since: _cached(p, read, fresh, since))
+    for acct, on in signed_in.items():
+        p = frontier.provider_of(acct) if frontier.is_account(acct) else None
+        read = {"chatgpt": chatgpt, "google": google}.get(p)
+        if on and read:
+            since = (frontier.session(acct) or {}).get("ended", 0)
+            jobs[acct] = (lambda acct=acct, read=read, since=since: _cached(acct, lambda: read(acct), fresh, since))
     if hf_set:
         jobs["huggingface"] = lambda: _cached("huggingface", huggingface, fresh)
     out = {}
@@ -442,9 +541,13 @@ def view(signed_in, hf_set, fresh=False):
         t.join(45)
     for k in jobs:
         out.setdefault(k, {"error": "didn't answer in time"})
-    if signed_in.get("claude"):
-        out["claude"] = claude()
-    for p in ("chatgpt", "claude", "google"):
-        if p in out:
-            out[p] = dict(out[p], tokens_used=tokens_used(p), floor=floor_for(p))
+    for acct, on in signed_in.items():
+        if on and frontier.is_account(acct) and frontier.provider_of(acct) == "claude":
+            out[acct] = claude(acct)
+    for acct in list(out):
+        if frontier.is_account(acct):
+            p = frontier.provider_of(acct)
+            several = len(frontier.accounts(p)) > 1
+            out[acct] = dict(out[acct], tokens_used=tokens_used(p, account=acct if several else None),
+                             floor=floor_for(acct), held=held(acct))
     return out
