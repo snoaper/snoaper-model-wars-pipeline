@@ -167,8 +167,12 @@ class EngineProxy:
                 raw = b"".join(chunks)
                 rec.update({"status": status, "t_end": time.time(), "response_bytes": len(raw),
                             "usage": _usage_from_stream(raw) if path == "/v1/responses" else None})
+                # Generation speed: the engine's output tokens over the time from the first streamed piece to the end
+                # of the reply. Not to the last piece: an engine may send some of a reply at once (a tool call's
+                # arguments, say), and counting those tokens over the streaming time alone overstated speeds (until
+                # 20 December 2026 a few replies showed over 1,000 tokens a second).
                 out = (rec.get("usage") or {}).get("output_tokens") or 0
-                span = rec.get("t_last_delta", 0) - rec.get("t_first_delta", 0)
+                span = rec["t_end"] - rec.get("t_first_delta", rec["t_end"])
                 if out >= 20 and span >= 1:
                     rec["generation_tokens_per_s"] = round(out / span, 1)
                 with proxy._lock:
@@ -208,21 +212,20 @@ class EngineProxy:
 
     def live(self):
         """Tokens so far and generation speeds, for the dashboard. Finished requests count what the engine reported;
-        a request still streaming counts its streamed pieces, scaled by how many tokens a piece has been so far."""
+        a request still streaming counts one token for each streamed piece (scaling it by another reply's tokens per
+        piece made the live speed ten times too high), and the engine's own count replaces that when it ends."""
         with self._lock:
             done = [r for r in self.records if r.get("path") == "/v1/responses" and r.get("usage")]
             active = [dict(r) for r in self._active]
         inp = sum(r["usage"].get("input_tokens") or 0 for r in done)
         out = sum(r["usage"].get("output_tokens") or 0 for r in done)
-        pieces = sum(r.get("deltas") or 0 for r in done)
-        per_piece = out / pieces if pieces else 1.0
-        out += round(sum((r.get("deltas") or 0) for r in active) * per_piece)
+        out += sum((r.get("deltas") or 0) for r in active)
         rates = [r["generation_tokens_per_s"] for r in done if r.get("generation_tokens_per_s")]
         now = None
         for r in active:
             span = r.get("t_last_delta", 0) - r.get("t_first_delta", 0)
-            if (r.get("deltas") or 0) * per_piece >= 20 and span >= 1:
-                now = round(r["deltas"] * per_piece / span, 1)
+            if (r.get("deltas") or 0) >= 20 and span >= 1:
+                now = round(r["deltas"] / span, 1)
         seen = rates + ([now] if now else [])
         return {"input": inp, "output": out, "total": inp + out,
                 "cached_input": sum((r["usage"].get("input_tokens_details") or {}).get("cached_tokens") or 0 for r in done),

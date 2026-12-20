@@ -28,7 +28,8 @@ job in the queue (one model, one prompt, one effort level), it:
    local copy. This is plain code: there's no AI in it and no approval step.
 
 A run that fails, stalls for 20 minutes with no activity, or reaches its 3-hour limit, is never published. It's recorded with the reason, and
-the pipeline moves on to the next job. A live dashboard, in its own Mac app, shows the queue and the running job.
+the pipeline moves on to the next job. A local run that other work on the Mac slowed down is void: nothing is sent,
+and it's redone first in line. A live dashboard, in its own Mac app, shows the queue and the running job.
 
 There are diagrams of all this in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -243,6 +244,10 @@ python3 tests/usage_test.py
 
 ```bash
 python3 tests/run_limits_test.py
+```
+
+```bash
+python3 tests/void_run_test.py
 ```
 
 ```bash

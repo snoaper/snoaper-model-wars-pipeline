@@ -604,9 +604,10 @@ function arena() {
     const o = a.outcome;
     const text = {listed: ["c-green", "Finished · listed on " + siteHost()], stored: ["c-green", "Finished · stored on " + siteHost()],
       failed: ["c-red", "Failed · nothing was sent"], "not sent": ["c-amber", "Finished · not sent"], held: ["c-amber", "Held · its checks failed"],
-      error: ["c-red", "Stopped by an error"], stopped: ["c-amber", "Stopped · emergency stop"], blocked: ["c-amber", "Couldn't start"], waiting: ["c-amber", "Waiting to start"]}[o] || ["c-grey", "Finished"];
+      error: ["c-red", "Stopped by an error"], stopped: ["c-amber", "Stopped · emergency stop"], blocked: ["c-amber", "Couldn't start"], waiting: ["c-amber", "Waiting to start"],
+      void: ["c-amber", "Void · other work slowed it"]}[o] || ["c-grey", "Finished"];
     banner = `<span class="outcome ${text[0]}">${esc(text[1])}${play}</span>`;
-    if (["failed", "held", "error", "blocked", "not sent", "stopped"].includes(o) && a.outcome_detail) banner += `<span style="font-size:15px;font-weight:600;color:var(--text2)">${esc(a.outcome_detail.replace(/; nothing was sent$/, ""))}</span>`;
+    if (["failed", "held", "error", "blocked", "not sent", "stopped", "void"].includes(o) && a.outcome_detail) banner += `<span style="font-size:15px;font-weight:600;color:var(--text2)">${esc(a.outcome_detail.replace(/; nothing was sent$/, ""))}</span>`;
   }
   const speedMain = ended ? (sp.lowest != null ? sp.lowest + " tok/s" : "–") : (sp.now != null ? sp.now + " tok/s" : "–");
   const memMain = ended ? gb(pk.memory_gb || mem.total_gb) : gb(mem.total_gb);

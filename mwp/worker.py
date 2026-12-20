@@ -203,6 +203,17 @@ def _upload_status(bundle, kind, log):
         return f"upload failed, kept in the outbox: {e}"
 
 
+def voids_in_a_row(job_id):
+    """How many of the job's latest runs in a row were void (a Retry or a run that counted ends the count)."""
+    n = 0
+    for e in queue.events(job_id, 200):
+        if e["event"] == "void":
+            n += 1
+        elif e["event"] in ("retry", "done", "failed", "stopped", "blocked"):
+            break
+    return n
+
+
 def run_one(job, q, log=stamp):
     """Run one job and record the outcome on it."""
     attempt = queue.start(job["id"], os.getpid())
@@ -258,6 +269,27 @@ def run_one(job, q, log=stamp):
         notify(f"Job #{job['id']}: {reason}" + (f" ({held} more {job['engine']} jobs wait too)" if held else ""))
         log(f"job #{job['id']}: {reason}; {held} other {job['engine']} jobs wait too")
         return "waiting"
+    if record["status"] == "void" and purge.get("done"):
+        # Other work on the Mac disturbed the run, so its timings don't stand (decided 20 December 2026): nothing was
+        # sent, and it's redone first in line without using up an attempt. MAX_VOIDS in a row, and it waits in History,
+        # where Retry puts it back.
+        reason = record.get("status_detail") or "void: other work on this Mac disturbed the run"
+        voids = voids_in_a_row(job["id"]) + 1
+        if voids >= config.MAX_VOIDS:
+            said = reason.replace(", and it's redone first in line", "")
+            why = f"{said}. Void {voids} times in a row, so it waits here"
+            queue.finish(job["id"], "failed", why, result="void", bundle=str(bundle), upload="not sent")
+            queue.update(job["id"], event="void", note=reason)
+            live.end("void", why, job_id=job["id"])
+            notify(f"Job #{job['id']}: {why}"[:200])
+            log(f"job #{job['id']}: {why}")
+            return "failed"
+        queue.update(job["id"], event="void", note=reason, status="queued", detail=f"redoing it: {reason}",
+                     attempts=max(0, attempt - 1), worker_pid=None, not_before=0, result="void", bundle=str(bundle))
+        queue.move(job["id"], "top")
+        live.end("void", reason, job_id=job["id"])
+        log(f"job #{job['id']} {reason} (void {voids} of {config.MAX_VOIDS})")
+        return "void"
     if v["passed"] and purge.get("done") and record["status"] != "complete" and job["prompt_kind"] != "test":
         # Only complete runs are sent. One try: it isn't put back in the queue; `mw retry` does that.
         why = record.get("status_detail") or "it did not finish"

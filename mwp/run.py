@@ -8,7 +8,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import blender, claude_code, codex, config, listing, live, package, pricing, sandbox, telemetry
+from . import blender, claude_code, codex, config, listing, live, package, pricing, quiet, sandbox, telemetry
 from .egress import EgressGate
 from .engines import EngineError, route
 from .proxy import EngineProxy
@@ -260,6 +260,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         sandbox.prepare_home(run_dir)
 
         counter = None
+        watch = None   # what other work on the Mac does while the run builds (local runs)
         if hosted:
             from .engines.hosted import HOSTS
             # The gate: the run reaches its provider's hosts and nothing else (egress.py).
@@ -284,6 +285,8 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                 raise RunBlocked("the isolation self-test failed; see isolation.checks in run.json")
             log(f"isolation self-test passed ({len(checks)} checks). Running "
                 f"{'Claude Code' if eng.NAME == 'claude' else 'Codex'} at effort '{effort}' …")
+            if not hosted:
+                watch = quiet.RunWatch().start()
             live.step("building", sandbox_checks=len(checks), building_started=time.time())
             live.watch(counter or proxy, eng.NAME, model.get("storage_gb"),
                        None if eng.NAME == "claude"   # Claude Code gives Anthropic's price when the run ends
@@ -307,6 +310,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                                    extra_env=gate_env,
                                    stop_reason=lambda: "runaway reply" if getattr(proxy, "runaway", None) else None)
         finally:
+            disturbance = watch.stop() if watch else None
             live.stop_watching()
             proxy.stop()
             if eng.NAME == "chatgpt":
@@ -398,6 +402,15 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             status, detail = "failed", ("a sign-in token turned up in " + ", ".join(sorted({l["file"] for l in leaks}))
                                         + "; those files were deleted and nothing was sent")
             files, made = [], []
+        if disturbance is not None:
+            # Other work on the Mac slowed the run, so its timings don't stand: it's void, whatever its outcome, and
+            # the worker redoes it. Only while "Only run when this Mac has the GPU to itself" is on: with it off,
+            # runs start whatever else is going on, so a disturbance is recorded but doesn't void the run.
+            disturbance["applies"] = bool(config.settings().get("only_when_quiet", True)) and prompt_kind != "test"
+            record["disturbance"] = disturbance
+            if disturbance["void"] and disturbance["applies"]:
+                record["status_before_void"] = {"status": status, "detail": detail}
+                status, detail = "void", quiet.void_reason(disturbance)
         zip_info = package.make_zip(workspace, bundle / "source.zip", files) if files else None
         entry_file = package.entry_page([f["path"] for f in files])
 

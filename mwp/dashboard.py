@@ -678,6 +678,8 @@ def history(titles, ledger):
         if j["status"] == "done":
             chip, tone = sent_state(j["upload"], receipt)
             note = None if tone in ("green", "grey") else j["upload"]
+        elif j["status"] == "failed" and j["result"] == "void":
+            chip, tone, note = "Void", "amber", j["detail"]
         else:
             chip, tone = {"failed": ("Failed", "red"), "held": ("Held", "amber"), "blocked": ("Blocked", "amber"),
                           "stopped": ("Stopped", "grey")}[j["status"]]
@@ -691,6 +693,23 @@ def history(titles, ledger):
             "can_retry": j["status"] in ("failed", "held", "blocked", "stopped"),
             "tokens": (f.get("tokens") or {}).get("total"), "cost_usd": f.get("cost_usd"),
             "figures": six(run_id, f) if run_id else None,
+        })
+    # Void runs (other work on the Mac disturbed them) whose job went back in the queue to be redone: one row each.
+    for run_id, l in runs.items():
+        if run_id in seen or l.get("status") != "void":
+            continue
+        seen.add(run_id)
+        j = queue.get(l["job_id"]) if l.get("job_id") else None
+        v = job_view(j, titles) if j else {}
+        f = {**l, **(facts.get(run_id) or {})}
+        out.append({
+            "job_id": l.get("job_id"), "run_id": run_id, "when": when(l.get("at")), "t": sort_key(l.get("at")),
+            "title": None, "model": v.get("model") or f.get("model"), "effort": v.get("effort"),
+            "context_label": v.get("context_label") or ctx_label(f.get("context_tokens")),
+            "engine": v.get("engine") or f.get("engine"), "round_title": v.get("round_title") or f.get("round_title"),
+            "chip": "Void · redone", "tone": "amber", "note": l.get("status_detail"), "play_url": None,
+            "can_retry": False, "tokens": (f.get("tokens") or {}).get("total"), "cost_usd": f.get("cost_usd"),
+            "figures": six(run_id, f),
         })
     # Runs made by hand (mw run), which have no job.
     for run_id, receipt in receipts.items():
