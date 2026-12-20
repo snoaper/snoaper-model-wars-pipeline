@@ -12,7 +12,13 @@ ROOT = Path(__file__).resolve().parent.parent
 TMP = Path(tempfile.mkdtemp(prefix="mwp-accounts-test-"))
 os.environ["MWP_DATA"] = str(TMP / "data")
 sys.path.insert(0, str(ROOT))
-from mwp import codex, config, frontier, queue, usage, worker  # noqa: E402
+from mwp import codex, config, frontier, keychain, queue, usage, worker  # noqa: E402
+
+# never the real Keychain: an in-memory stand-in, with the same name check
+KC = {}
+keychain.has = lambda s, a: (keychain._names(s, a), (s, a) in KC)[1]
+keychain.get = lambda s, a: (keychain._names(s, a), KC.get((s, a)))[1]
+keychain.remove = lambda s, a: (keychain._names(s, a), KC.pop((s, a), None) is not None)[1]
 
 config.ensure_dirs()
 passed = failed = 0
@@ -36,7 +42,8 @@ check("any account can be renamed", frontier.accounts("chatgpt")[0]["label"] == 
 check("each account has its own Codex folder",
       len({frontier.codex_home(a["id"]) for a in acc}) == 3 and frontier.codex_home() == config.DATA / "frontier" / "chatgpt" / "codex-home")
 check("each Claude account has its own Keychain entry",
-      (frontier.claude_key("claude"), frontier.claude_key("claude-2")) == ("claude.ai", "claude.ai#2"))
+      (frontier.claude_key("claude"), frontier.claude_key("claude-2")) == ("claude.ai", "claude.ai-2"))
+check("...a name the Keychain check accepts", keychain.SAFE_NAME.fullmatch(frontier.claude_key("claude-9")) is not None)
 check("each account's program gets its own folders", frontier.env("chatgpt-2")["CODEX_HOME"] == str(frontier.codex_home("chatgpt-2"))
       and frontier.env("google-2")["HOME"] == str(frontier.google_home("google-2")))
 check("an unknown account is refused", frontier.sign_in("chatgpt-7")[0] is False and not frontier.is_account("chatgpt-x"))
@@ -151,6 +158,30 @@ check("every account at its limit: the round and the plan's others wait for the 
       out == "waiting" and j["status"] == "waiting" and j["not_before"] < time.time() + 3700
       and queue.get(other)["status"] == "waiting" and "every signed-in ChatGPT account" in j["detail"], (out, j["detail"]))
 usage.pick_account = real_pick
+
+# --- Settings: add, rename and remove accounts, and each one's floor
+from mwp import dashboard  # noqa: E402
+started = []
+frontier.sign_in = lambda acct: (started.append(acct) or True, None)
+ok, out = dashboard.frontier_action("claude", "add", {"label": "Side"})
+check("Settings: adding an account starts its sign-in", ok and started == ["claude-2"]
+      and [a["label"] for a in frontier.accounts("claude")] == ["Account 1", "Side"], (ok, started))
+frontier.sign_in = lambda acct: (False, "Claude Code isn't on this Mac")
+ok, why = dashboard.frontier_action("claude", "add", {})
+check("...one whose sign-in can't start isn't left behind", not ok and len(frontier.accounts("claude")) == 2, why)
+check("...an account can only be added to a plan", dashboard.frontier_action("claude-2", "add", {})[0] is False)
+check("...an account that doesn't exist is refused", dashboard.frontier_action("claude-5", "sign-in", {})[0] is False)
+ok, _ = dashboard.frontier_action("claude-2", "rename", {"label": "Weekend"})
+check("Settings: renaming", ok and frontier.accounts("claude")[1]["label"] == "Weekend")
+ok, why = dashboard.save_settings({"usage_floors": {"claude-2": 30}})
+check("Settings: an added account's floor is saved", ok and usage.floor_for("claude-2") == 30.0, why)
+check("...not for an account that isn't there", dashboard.save_settings({"usage_floors": {"claude-6": 30}})[0] is False)
+check("...nor the first account's (that's the plan's setting)", dashboard.save_settings({"usage_floors": {"claude": 30}})[0] is False)
+check("...a whole percentage 0 to 90", dashboard.save_settings({"usage_floors": {"claude-2": 95}})[0] is False
+      and dashboard.save_settings({"usage_floors": {"claude-2": 12.5}})[0] is False)
+ok, _ = dashboard.frontier_action("claude-2", "remove", {})
+check("Settings: removing an account", ok and len(frontier.accounts("claude")) == 1
+      and "claude-2" not in (config.settings().get("usage_floors") or {}))
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -247,6 +247,14 @@ dialog.sdlg::backdrop{background:rgba(8,12,20,.55)}
 .ufloor{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:6px;font-size:13px;font-weight:600}
 .ufloor input{width:72px;min-height:36px;font:inherit;font-variant-numeric:tabular-nums;text-align:right}
 .ufloor small{flex-basis:100%;font-weight:400}
+.acct{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.acct.many{padding:10px 0 0;border-top:1px dashed var(--line)}
+.ahead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px}
+.ahead .sbtns{margin-left:auto}
+.acname input{min-height:36px;width:min(240px,100%);padding:0 10px;border-radius:8px;border:1px solid var(--border);background:var(--panel);color:var(--text);font:600 14px Inter,system-ui,sans-serif}
+.addacct{margin-top:10px;display:flex;flex-direction:column;gap:8px}
+.addacct summary{cursor:pointer;font-size:13.5px;font-weight:600;color:var(--blue);min-height:32px;display:flex;align-items:center}
+.addacct[open]{gap:8px}
 .fpbox{width:100%;display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--tile)}
 .fpbox .mono{word-break:break-all}
 .serr{color:var(--red);font-size:13px;font-weight:600}
@@ -1062,35 +1070,48 @@ function uploadToken() {
 // ---------- Frontier sign-ins: ChatGPT, Claude and Google, each through its own program ----------
 
 let frTimer = null;
+// One account's part of a plan's row: its status, usage, floor and buttons. Several accounts: each is named.
+function accountPart(f, a, several) {
+  const s = a.session, busy = !!(s && (s.state === "starting" || s.state === "waiting")), id = a.id;
+  const chip = a.signed_in ? `<span class="chip c-green">Signed in</span>`
+    : busy ? `<span class="chip c-amber">Signing in …</span>`
+    : f.installed ? `<span class="chip c-grey">Not signed in</span>` : `<span class="chip c-grey">Not on this Mac</span>`;
+  const btns = (busy ? `<button type="button" class="plain" data-sact="fr-cancel" data-p="${id}">Cancel</button>`
+      : a.signed_in ? `<button type="button" class="del" data-sact="fr-sign-out" data-p="${id}">Sign out</button>`
+      : f.installed ? `<button type="button" class="plain" data-sact="fr-sign-in" data-p="${id}">Sign in</button>` : "")
+    + (a.first || busy ? "" : `<button type="button" class="del" data-sact="fr-remove" data-p="${id}" aria-label="Remove ${esc(a.label)}">Remove</button>`);
+  const name = several ? `<span class="acname"><label class="sr" for="fr-name-${id}">Name of this ${esc(f.name)} account</label><input id="fr-name-${id}" data-acct="${id}" type="text" maxlength="40" value="${esc(a.label)}" autocomplete="off" spellcheck="false"></span>` : "";
+  let h = `<div class="acct${several ? " many" : ""}"><div class="ahead">${name}<span class="small">${chip}${a.detail && !busy ? " · " + esc(a.detail) : ""}</span><span class="sbtns">${btns}</span></div>
+    ${a.signed_in && !busy ? usageBlock(id) + floorBox(id, a.first ? f.provider : null) : ""}`;
+  if (s && (busy || s.state === "failed")) {
+    h += `<div class="frsign"><span class="small" role="status">${esc(s.message || "")}</span>`;
+    if (busy && s.url) h += `<a class="small" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Open the sign-in page</a>`;
+    if (busy && s.takes_code) h += `<span class="stok"><label class="sr" for="fr-code-${id}">Code from the sign-in page</label><input id="fr-code-${id}" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the code, if the page shows one">
+      <button type="button" class="plain" data-sact="fr-code" data-p="${id}">Send code</button></span>`;
+    h += `</div>`;
+  }
+  return h + `</div>`;
+}
 function frontierRows() {
   const F = SET.frontier || {};
   return ["chatgpt", "claude", "google"].map(p => {
     const f = F[p]; if (!f) return "";
-    const s = f.session, busy = !!(s && (s.state === "starting" || s.state === "waiting"));
-    const chip = f.signed_in ? `<span class="chip c-green">Signed in</span>`
-      : busy ? `<span class="chip c-amber">Signing in …</span>`
-      : f.installed ? `<span class="chip c-grey">Not signed in</span>` : `<span class="chip c-grey">Not on this Mac</span>`;
-    const btn = busy ? `<button type="button" class="plain" data-sact="fr-cancel" data-p="${p}">Cancel</button>`
-      : f.signed_in ? `<button type="button" class="del" data-sact="fr-sign-out" data-p="${p}">Sign out</button>`
-      : f.installed ? `<button type="button" class="plain" data-sact="fr-sign-in" data-p="${p}">Sign in</button>` : "";
-    let row = `<div class="srow"><div><strong>${esc(f.name)} <span class="muted" style="font-weight:500">(${esc(f.cli)})</span></strong>
-      <span class="note">${esc(f.note)}</span>
-      <span class="small">${chip}${f.detail && !busy ? " · " + esc(f.detail) : ""}</span>
-      ${f.signed_in && !busy ? usageBlock(p) + floorBox(p) : ""}</div>
-      <div class="sbtns">${btn}</div>`;
-    if (s && (busy || s.state === "failed")) {
-      row += `<div class="frsign"><span class="small" role="status">${esc(s.message || "")}</span>`;
-      if (busy && s.url) row += `<a class="small" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Open the sign-in page</a>`;
-      if (busy && s.takes_code) row += `<span class="stok"><label class="sr" for="fr-code-${p}">Code from the sign-in page</label><input id="fr-code-${p}" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the code, if the page shows one">
-        <button type="button" class="plain" data-sact="fr-code" data-p="${p}">Send code</button></span>`;
-      row += `</div>`;
-    }
-    return row + `</div>`;
+    const accts = f.accounts && f.accounts.length ? f.accounts : [Object.assign({id: p, first: true, label: "Account 1"}, f)];
+    const several = accts.length > 1, busy = accts.some(a => a.session && (a.session.state === "starting" || a.session.state === "waiting"));
+    const canAdd = f.installed && accts.some(a => a.signed_in) && accts.length < 9 && !busy;
+    const add = canAdd ? `<details class="addacct"><summary>Add another ${esc(f.name)} account</summary>
+      <span class="note">Runs use the signed-in account whose usage resets soonest, and skip any under its floor. Before you sign in, sign your browser in to the other account, or copy the sign-in page's address into a private window: the page signs in whoever the browser is signed in as.</span>
+      <span class="stok"><label class="sr" for="fr-new-${p}">Name for the new account</label><input id="fr-new-${p}" type="text" maxlength="40" placeholder="A name, e.g. Work (optional)" autocomplete="off" spellcheck="false">
+      <button type="button" class="plain" data-sact="fr-add" data-p="${p}">Add and sign in</button></span></details>` : "";
+    return `<div class="srow"><div><strong>${esc(f.name)} <span class="muted" style="font-weight:500">(${esc(f.cli)})</span></strong>
+      <span class="note">${esc(f.note)}${several ? ` ${accts.length} accounts: a run uses the one whose usage resets soonest, of those not under their floor.` : ""}</span>
+      ${accts.map(a => accountPart(f, a, several)).join("")}${add}</div></div>`;
   }).join("");
 }
 
+const frAccounts = () => Object.values(SET.frontier || {}).flatMap(f => f.accounts && f.accounts.length ? f.accounts : [f]);
 function frontierBusy() {
-  return Object.values(SET.frontier || {}).some(f => f.session && (f.session.state === "starting" || f.session.state === "waiting"));
+  return frAccounts().some(a => a.session && (a.session.state === "starting" || a.session.state === "waiting"));
 }
 
 async function frontierPoll() {
@@ -1108,7 +1129,7 @@ async function frontierPoll() {
           redrawSignins();
           for (const [id, v] of Object.entries(keep)) { const i = $(id); if (i) i.value = v; }
           let signedIn = false;
-          for (const f of Object.values(SET.frontier || {})) if (f.session && f.session.state === "done") { toast(f.session.message); signedIn = true; }
+          for (const a of frAccounts()) if (a.session && a.session.state === "done") { toast(a.session.message); signedIn = true; }
           if (signedIn) loadUsage(true);
         }
       }
@@ -1147,10 +1168,14 @@ function usageWindow(w, floor) {
     ${used == null ? "" : `<div class="ubar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(used)}" aria-label="${esc(w.name)}: ${Math.round(used)}% used"><i class="${cls}" style="width:${used}%"></i></div>`}
     ${w.resets_at ? `<span class="small" style="grid-column:1/-1">Resets ${esc(whenShort(w.resets_at))}</span>` : ""}</div>`;
 }
-function floorBox(p) {
-  const k = "usage_floor_" + p, st = SET.settings, v = st[k] == null ? (SET.defaults[k] ?? 10) : st[k];
-  return `<label class="ufloor" for="sf-${k}">Keep at least <input id="sf-${k}" name="${k}" type="number" inputmode="numeric" min="0" max="90" step="1" value="${esc(v)}" aria-describedby="sf-${k}-hint"> % of the plan left
-    <small id="sf-${k}-hint" class="small">When less is left in any usage window, this plan's models aren't used: their rounds wait until it resets. 0 uses all of it.</small></label>`;
+// The floor: a plan's first account keeps Settings' usage_floor_<plan>; each added account has its own (usage_floors).
+function floorBox(acct, plan) {
+  const st = SET.settings;
+  const k = plan ? "usage_floor_" + plan : null, id = plan ? "sf-" + k : "sf-ufloor-" + acct;
+  const v = plan ? (st[k] == null ? (SET.defaults[k] ?? 10) : st[k]) : ((st.usage_floors || {})[acct] ?? 10);
+  const many = Object.values(SET.frontier || {}).some(f => (f.accounts || []).length > 1);
+  return `<label class="ufloor" for="${id}">Keep at least <input id="${id}" ${plan ? `name="${k}"` : `data-floor="${acct}"`} type="number" inputmode="numeric" min="0" max="90" step="1" value="${esc(v)}" aria-describedby="${id}-hint"> % ${many ? "of this account" : "of the plan"} left
+    <small id="${id}-hint" class="small">When less is left in any usage window, ${many ? "this account isn't used: runs go to another account, or wait until it resets" : "this plan's models aren't used: their rounds wait until it resets"}. 0 uses all of it.</small></label>`;
 }
 function usageBlock(p) {
   if (!USAGE) return "";
@@ -1160,6 +1185,7 @@ function usageBlock(p) {
   if (!u) return USAGE._loading ? `<div class="usage"><span class="small" role="status">Reading the usage …</span></div>` : "";
   let h = "";
   if (u.error) h += `<span class="small">Couldn't read the usage: ${esc(u.error)}</span>`;
+  if (u.held) h += `<span class="small"><span class="chip c-amber">Not used until ${esc(whenShort(u.held.until))}</span> ${esc(u.held.why || "")}</span>`;
   if (p === "huggingface") {
     if (!u.error) {
       h += `<span class="small">Account <strong class="t2">${esc(u.account || "–")}</strong> · ${esc(u.plan || "")} plan${u.token && u.token.name ? ` · token “${esc(u.token.name)}”` : ""}${u.token && u.token.permission ? `, ${esc(u.token.permission)} access` : ""}</span>
@@ -1175,8 +1201,9 @@ function usageBlock(p) {
     const t = u.tokens_used;
     if (t) h += `<span class="small utok">Pipeline runs used <strong class="t2">${esc(tok(t.today.tokens))}</strong> tokens today (${t.today.runs} ${t.today.runs === 1 ? "run" : "runs"}) · <strong class="t2">${esc(tok(t.week.tokens))}</strong> in 7 days · <strong class="t2">${esc(tok(t.all.tokens))}</strong> in all</span>`;
   }
-  const asOf = u.as_of ? `${p === "claude" ? "From the last Claude run, " : "Read "}${esc(agoShort(u.as_of))}` : "";
-  h += `<div class="ufoot"><span class="small">${asOf}</span>${p === "claude" ? "" : refresh}</div>`;
+  const isClaude = /^claude(-\d)?$/.test(p);
+  const asOf = u.as_of ? `${isClaude ? "From the last Claude run on it, " : "Read "}${esc(agoShort(u.as_of))}` : "";
+  h += `<div class="ufoot"><span class="small">${asOf}</span>${isClaude ? "" : refresh}</div>`;
   return `<div class="usage" aria-label="${esc(p === "huggingface" ? "Hugging Face account" : "Usage")}">${h}</div>`;
 }
 
@@ -1311,7 +1338,7 @@ function settingsForm() {
 
 function redrawSignins() {
   const typed = {};
-  document.querySelectorAll('input[id^="sf-usage_floor_"]').forEach((i) => { typed[i.id] = i.value; });
+  document.querySelectorAll('input[id^="sf-usage_floor_"], input[id^="sf-ufloor-"], input[id^="fr-new-"]').forEach((i) => { typed[i.id] = i.value; });
   const el = $("set-signins"); if (el) el.innerHTML = signins();
   for (const [id, v] of Object.entries(typed)) { const i = $(id); if (i) i.value = v; }
   const up = $("set-uptoken"); if (up) up.innerHTML = uploadToken();
@@ -1326,6 +1353,12 @@ async function saveSettings() {
     if (k === "model_folder_limit_gb" || k.startsWith("usage_floor_")) { if (v === "") continue; v = Number(v); }
     if (String(v) !== String(st[k] == null ? "" : st[k])) ch[k] = v;
   }
+  const floors = {};
+  document.querySelectorAll("input[data-floor]").forEach((i) => {
+    const v = i.value.trim(), was = (st.usage_floors || {})[i.dataset.floor] ?? 10;
+    if (v !== "" && Number(v) !== Number(was)) floors[i.dataset.floor] = Number(v);
+  });
+  if (Object.keys(floors).length) ch.usage_floors = floors;
   const box = $("sf-upload_on");
   if (box && box.checked !== !!st.upload_on) ch.upload_on = box.checked;
   const sole = $("sf-only_when_quiet");
@@ -1417,8 +1450,15 @@ $("settings").addEventListener("click", async (ev) => {
     if (a.startsWith("fr-")) {
       const p = b.dataset.p, what = a.slice(3), body = {};
       if (what === "code") { const i = $("fr-code-" + p); body.code = i ? i.value : ""; if (i) i.value = ""; }
+      if (what === "add") { const i = $("fr-new-" + p); body.label = i ? i.value.trim() : ""; }
+      if (what === "remove") {
+        const i = $("fr-name-" + p), name = i ? i.value : p;
+        if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Remove " + name + "?"; return; }   // a second press removes it
+      }
       SET = await post(`/api/frontier/${p}/${what}`, body);
       if (what === "sign-out") toast("Signed out");
+      if (what === "remove") toast("Account removed: its sign-in is gone from this Mac");
+      if (what === "add") toast("Account added: finish signing in on the sign-in page");
       if (what === "code") toast("Code sent");
       redrawSignins(); frontierPoll();
       return;
@@ -1480,6 +1520,13 @@ document.addEventListener("click", async (ev) => {
 });
 
 document.addEventListener("change", async (ev) => {
+  const n = ev.target.closest("input[data-acct]");   // an account's name, in Settings: saved when it's changed
+  if (n) {
+    const label = n.value.trim();
+    try { SET = await post(`/api/frontier/${n.dataset.acct}/rename`, {label}); toast(label ? `Renamed ${label}` : "Name cleared"); redrawSignins(); }
+    catch (e) { toast(e.message); }
+    return;
+  }
   const s = ev.target.closest("select[data-ctx]");
   if (!s) return;
   try { await post(`/api/jobs/${s.dataset.ctx}/context`, {tokens: Number(s.value)}); toast(`Job #${s.dataset.ctx} will run with ${s.options[s.selectedIndex].text}`); s.blur(); }

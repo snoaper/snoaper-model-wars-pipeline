@@ -204,37 +204,58 @@ def frontier_view():
     """The ChatGPT, Claude and Google sign-ins: whether each is signed in (checked at most every 20 seconds) and any
     sign-in under way. No secret is ever included."""
     from . import frontier
+    ids = [a["id"] for p in frontier.PROVIDERS for a in frontier.accounts(p)]
     with _cache_lock:
         hit = _cache.get("frontier")
-        if hit and any((frontier.session(p) or {}).get("ended", 0) >= hit[0] for p in frontier.PROVIDERS):
+        if hit and any((frontier.session(a) or {}).get("ended", 0) >= hit[0] for a in ids):
             _cache.pop("frontier", None)   # a sign-in ended since the last check: check again, or it would look undone
     st = cached("frontier", 20, lambda: {p: frontier.status(p) for p in frontier.PROVIDERS})
     if "error" in st:
         return {}
-    return {p: dict(st[p], session=frontier.session(p)) for p in frontier.PROVIDERS}
+    return {p: dict(st[p], session=frontier.session(p),
+                    accounts=[dict(a, session=frontier.session(a["id"])) for a in st[p].get("accounts") or []])
+            for p in frontier.PROVIDERS}
 
 
 def usage_view(fresh=False):
     """Each signed-in account's usage and what it has left, and the tokens the pipeline's runs used on it."""
     from . import keychain, usage
-    signed = {p: bool(f.get("signed_in")) for p, f in frontier_view().items()}
+    signed = {a["id"]: bool(a.get("signed_in")) for f in frontier_view().values() for a in f.get("accounts") or []}
     return usage.view(signed, keychain.has(keychain.HF_SERVICE, keychain.HF_ACCOUNT), fresh=fresh)
 
 
-def frontier_action(provider, what, body):
-    from . import frontier
-    if provider not in frontier.PROVIDERS:
-        return False, "unknown provider"
-    if what == "sign-in":
-        ok, why = frontier.sign_in(provider)
+def frontier_action(account, what, body):
+    """A sign-in action for one account (a plan's name is its first account), or "add" for a plan: make a place for
+    another account and start its sign-in."""
+    from . import frontier, usage
+    if not frontier.is_account(account):
+        return False, "unknown account"
+    provider = frontier.provider_of(account)
+    if what == "add":
+        if account != provider:
+            return False, "add an account to a plan"
+        new, why = frontier.add_account(provider, body.get("label"))
+        if not new:
+            return False, why
+        ok, why = frontier.sign_in(new)
+        if not ok:
+            frontier.remove_account(new)   # nothing signed in there yet: don't leave an empty account behind
+    elif account not in [a["id"] for a in frontier.accounts(provider)]:
+        return False, "unknown account"
+    elif what == "sign-in":
+        ok, why = frontier.sign_in(account)
     elif what == "code":
-        ok, why = frontier.send_code(provider, body.get("code"))
+        ok, why = frontier.send_code(account, body.get("code"))
     elif what == "cancel":
-        ok, why = frontier.cancel(provider)
+        ok, why = frontier.cancel(account)
+    elif what == "rename":
+        ok, why = frontier.rename_account(account, body.get("label"))
+    elif what == "remove":
+        ok, why = frontier.remove_account(account)
+        usage.forget(account)
     else:
-        ok, why = frontier.sign_out(provider)
-        from . import usage
-        usage.forget(provider)
+        ok, why = frontier.sign_out(account)
+        usage.forget(account)
     with _cache_lock:
         _cache.pop("frontier", None)
     return (True, settings_view()) if ok else (False, why)
@@ -256,7 +277,7 @@ def save_settings(body):
               "daily_at": "Daily start time", "upload_on": "Upload", "publish": "Publishing",
               "only_when_quiet": "Only run when this Mac has the GPU to itself",
               "usage_floor_chatgpt": "ChatGPT: keep at least", "usage_floor_claude": "Claude: keep at least",
-              "usage_floor_google": "Google: keep at least"}
+              "usage_floor_google": "Google: keep at least", "usage_floors": "Keep at least"}
     unknown = [k for k in body if k not in labels]
     if unknown:
         return False, "can't change " + ", ".join(sorted(unknown))
@@ -270,6 +291,23 @@ def save_settings(body):
             if v not in ("off", "cloudflare", "site"):
                 return False, "Publishing: off, cloudflare or site"
             ch[k] = v
+        elif k == "usage_floors":
+            from . import frontier
+            if not isinstance(v, dict):
+                return False, "Keep at least: a percentage for each account"
+            added = {a["id"] for p in frontier.PROVIDERS for a in frontier.accounts(p) if not a["first"]}
+            floors = dict(config.settings().get("usage_floors") or {})
+            for acct, pct in v.items():
+                if acct not in added:
+                    return False, f"Keep at least: no account {acct}"
+                try:
+                    pct = float(pct)
+                except (TypeError, ValueError):
+                    return False, "Keep at least: a percentage"
+                if not 0 <= pct <= 90 or pct != int(pct):
+                    return False, "Keep at least: a whole percentage from 0 to 90"
+                floors[acct] = int(pct)
+            ch[k] = floors
         elif k.startswith("usage_floor_"):
             try:
                 v = float(v)
@@ -1041,7 +1079,8 @@ def act(path, body):
         from . import cloudflare
         ok, why = cloudflare.pick_account(str(body.get("id") or ""))
         return (200, cloudflare.status()) if ok else (400, {"error": why})
-    m = re.fullmatch(r"/api/frontier/(chatgpt|claude|google)/(sign-in|code|cancel|sign-out)", path)
+    m = re.fullmatch(r"/api/frontier/((?:chatgpt|claude|google)(?:-[2-9])?)/(sign-in|code|cancel|sign-out|add|rename|remove)",
+                     path)
     if m:
         ok, out = frontier_action(m.group(1), m.group(2), body)
         return (200, out) if ok else (409, {"error": out})

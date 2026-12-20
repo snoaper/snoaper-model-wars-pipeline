@@ -259,6 +259,10 @@ python3 tests/exo_sharding_test.py
 ```
 
 ```bash
+python3 tests/accounts_test.py
+```
+
+```bash
 /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/worker_test.mjs
 ```
 

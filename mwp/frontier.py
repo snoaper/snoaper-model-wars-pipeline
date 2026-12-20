@@ -11,7 +11,7 @@ copy of that program:
 
 Each plan can have several accounts. The first keeps the places above, and its id is the plan's own name
 ("chatgpt"); each one added after it ("chatgpt-2", "claude-3", "google-2") has places of its own: a Codex folder in
-data/frontier/<plan>/accounts/<id>/, a Keychain entry "claude.ai#<n>", a home folder. Runs use one account at a time,
+data/frontier/<plan>/accounts/<id>/, a Keychain entry "claude.ai-<n>", a home folder. Runs use one account at a time,
 picked by usage.pick_account.
 
 Nothing here prints, logs or sends a sign-in anywhere: what the dashboard sees is whether each is signed in, the sign-in
@@ -137,9 +137,9 @@ def account_dir(account):
 
 
 def claude_key(account="claude"):
-    """The Keychain account name for a Claude account's sign-in: claude.ai, then claude.ai#2, claude.ai#3 …"""
+    """The Keychain account name for a Claude account's sign-in: claude.ai, then claude.ai-2, claude.ai-3 … (names the Keychain check accepts)"""
     provider_of(account)
-    return CLAUDE_ACCOUNT if account == "claude" else f"{CLAUDE_ACCOUNT}#{account.split('-')[1]}"
+    return CLAUDE_ACCOUNT if account == "claude" else f"{CLAUDE_ACCOUNT}-{account.split('-')[1]}"
 
 
 # a whole token: one followed by something that can't be part of it, so a token split across reads isn't cut short
