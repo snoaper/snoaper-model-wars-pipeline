@@ -235,11 +235,17 @@ def free_leftovers(log=stamp):
 def run_one(job, q, log=stamp):
     """Run one job and record the outcome on it."""
     attempt = queue.start(job["id"], os.getpid())
+    if attempt is None:
+        return "cancelled"   # removed while the worker was checking the machine or the engine
+    job = queue.get(job["id"])  # claim first, then read the settings the dashboard can no longer change
+    wrapped = bool(job["intelligence_wrapper"])
     prompt_file = config.DATA / "job-prompts" / f"{job['id']}.md"
     prompt_file.parent.mkdir(parents=True, exist_ok=True)
     prompt_file.write_text(job["prompt_text"])
     info = {"id": job["id"], "attempt": attempt, "launched_by": os.environ.get("MWP_LAUNCHED_BY", "mw worker"),
             "queued_at": job["created_at"], "source": job["source"]}
+    if wrapped:
+        info.update(intelligence_wrapper=True, wrapper_of=job["wrapper_of"])
 
     def on_start(run_id, run_dir, bundle):
         queue.update(job["id"], run_id=run_id, run_dir=str(run_dir), bundle=str(bundle))
@@ -248,7 +254,7 @@ def run_one(job, q, log=stamp):
     try:
         record, bundle = run_job(job["model"], str(prompt_file), job["effort"], engine=job["engine"],
                                  timeout_min=job["timeout_min"], log=log, job=info, quiet=q, on_start=on_start,
-                                 prompt_source=job["prompt_file"], context=job["context"])
+                                 prompt_source=job["prompt_file"], context=job["context"], intelligence_wrapper=wrapped)
     except RunBlocked as e:
         live.end("waiting" if e.transient else "blocked", str(e), job_id=job["id"])
         if e.transient:
@@ -343,6 +349,12 @@ def run_one(job, q, log=stamp):
         log(f"job #{job['id']} failed: {reason}. mw retry {job['id']} puts it back in the queue")
         return "failed"
     if v["passed"] and purge.get("done"):
+        if wrapped or record.get("intelligence_wrapper"):
+            note = "kept locally (intelligence wrapper)"
+            live.end("local", note, job_id=job["id"])
+            queue.finish(job["id"], "done", note, result=record["status"], bundle=str(bundle), upload=note)
+            log(f"job #{job['id']} done: {note} in {bundle}")
+            return "done"
         live.step("upload")
         upload_state = _upload_status(bundle, job["prompt_kind"], log)
         listed = upload_state.startswith("uploaded, verified and listed")
@@ -501,9 +513,11 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                     if below_plan_floor(j, log):
                         continue
                     try:
-                        pre = preflight(j["model"], j["effort"], j["engine"], log=log)
+                        pre = preflight(j["model"], j["effort"], j["engine"], log=log, context=j["context"],
+                                        intelligence_wrapper=bool(j["intelligence_wrapper"]))
                     except RunBlocked as e:
-                        queue.finish(j["id"], "blocked", str(e))
+                        if not queue.block_if_waiting(j["id"], str(e)):
+                            continue  # the dashboard removed it during preflight
                         summary["outcomes"][j["id"]] = "blocked"
                         log(f"job #{j['id']} blocked: {e}")
                         _after_job(j["id"], log)
@@ -527,6 +541,8 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                     continue
                 waiting_since = None
                 outcome = run_one(pick, q, log)
+                if outcome == "cancelled":
+                    continue
                 summary["ran"].append(pick["id"])
                 summary["outcomes"][pick["id"]] = outcome
                 _after_job(pick["id"], log)

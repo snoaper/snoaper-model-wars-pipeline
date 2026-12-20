@@ -96,9 +96,36 @@ def cmd_selftest(a):
     return 0 if ok else 1
 
 
+def _run_options(parser):
+    parser.add_argument("--timeout", type=int, default=config.DEFAULT_TIMEOUT_MIN,
+                        help=f"shorten the {config.RUN_TIME_LIMIT_MIN:g}-minute maximum for the whole run, "
+                             f"including any second pass. 0 keeps that limit. Runs also stop after "
+                             f"{config.IDLE_STOP_MIN:g} minutes without activity")
+    parser.add_argument("--intelligence-wrapper", "--wrapper", action="store_true",
+                        help="add a second pass to check and fix the build with the same local model. "
+                             "Wrapped results stay on this Mac in data/wrapped-runs/ and are never uploaded")
+
+
+def _check_wrapped_prompts(engine, prompts):
+    """Reject unsupported combinations before starting a run or adding part of a batch."""
+    from . import queue
+    from .run import load_prompt
+    for path in prompts:
+        meta, _ = load_prompt(path)
+        if not queue.can_wrap({"engine": engine, "prompt_kind": meta.get("kind")}):
+            print(f"{path}: {queue.WRAPPER_HELP}", file=sys.stderr)
+            return False
+    return True
+
+
 def cmd_run(a):
+    if a.intelligence_wrapper:
+        if not _check_wrapped_prompts(a.engine, [a.prompt]):
+            return 2
+        print("Intelligence wrapper on · local only")
     try:
-        record, bundle = run_job(a.model, a.prompt, a.effort, engine=a.engine, timeout_min=a.timeout, force=a.force)
+        record, bundle = run_job(a.model, a.prompt, a.effort, engine=a.engine, timeout_min=a.timeout, force=a.force,
+                                 intelligence_wrapper=a.intelligence_wrapper)
     except RunBlocked as e:
         print(f"blocked: {e}", file=sys.stderr)
         return 3
@@ -115,6 +142,8 @@ def cmd_run(a):
     print("checks before delete:", "passed" if v["passed"] else "FAILED: " + "; ".join(v["problems"]))
     print("purge:", "done" if record["purge"].get("done") else record["purge"])
     print(f"bundle: {bundle}")
+    if a.intelligence_wrapper and record["status"] != "complete":
+        return 2
     return 0 if v["passed"] and record["purge"].get("done") else 2
 
 
@@ -225,20 +254,27 @@ def _context_tokens(text):
 
 def cmd_queue(a):
     from . import queue
+    if a.intelligence_wrapper and a.action != "add":
+        print("--intelligence-wrapper applies to queue add only", file=sys.stderr)
+        return 2
     if a.action == "add":
         if not a.model or not a.prompt:
             print("queue add needs --model and at least one --prompt", file=sys.stderr)
+            return 2
+        if a.intelligence_wrapper and not _check_wrapped_prompts(a.engine, a.prompt):
             return 2
         try:
             engines.route(a.model, a.engine)
         except EngineError as e:
             print(f"not queued: {e}", file=sys.stderr)
             return 3
+        mode = " · intelligence wrapper (local only)" if a.intelligence_wrapper else ""
         for prompt in a.prompt:
             for effort in a.effort.split(","):
                 jid, why = queue.add(a.model, prompt, effort.strip(), engine=a.engine, timeout_min=a.timeout,
-                                     priority=a.priority, again=a.again, context=_context_tokens(a.context))
-                print(f"queued job #{jid}: {a.model} · {prompt} · {effort}" if jid else f"skipped: {why}")
+                                     priority=a.priority, again=a.again, context=_context_tokens(a.context),
+                                     intelligence_wrapper=a.intelligence_wrapper)
+                print(f"queued job #{jid}: {a.model} · {prompt} · {effort}{mode}" if jid else f"skipped: {why}")
         return 0
     if a.action in ("remove", "show"):
         if not a.job:
@@ -264,8 +300,9 @@ def cmd_queue(a):
         return 0
     print(f"{'job':>5}  {'status':9} {'model':34} {'prompt':26} {'effort':7} {'queued':12} detail")
     for j in rows:
+        mode = "[intelligence wrapper · local only] " if j["intelligence_wrapper"] else ""
         print(f"{'#' + str(j['id']):>5}  {j['status']:9} {j['model'][:34]:34} {j['prompt_id'][:26]:26} "
-              f"{j['effort']:7} {_age(j['created_at']):12} {(j['detail'] or '')[:70]}")
+              f"{j['effort']:7} {_age(j['created_at']):12} {mode}{(j['detail'] or '')[:70]}")
     return 0
 
 
@@ -478,9 +515,7 @@ def main(argv=None):
     r.add_argument("--engine", choices=["auto", "exo", "ollama"], default="auto",
                    help="auto: Ollama names go to Ollama; Hugging Face models go to exo unless exo can't run them")
     r.add_argument("--effort", default="high")
-    r.add_argument("--timeout", type=int, default=config.DEFAULT_TIMEOUT_MIN,
-                   help="a limit on the total time, in minutes; 0 (the default) means none. Any run is "
-                        "stopped after %g minutes with no activity" % config.IDLE_STOP_MIN)
+    _run_options(r)
     r.add_argument("--force", action="store_true", help="run even if free memory is short")
     r.set_defaults(fn=_locked(cmd_run))
 
@@ -499,9 +534,7 @@ def main(argv=None):
     q.add_argument("--prompt", action="append", help="prompt file; repeat for several")
     q.add_argument("--effort", default="high", help="one or more, comma-separated: none,high")
     q.add_argument("--engine", choices=["auto", "exo", "ollama"], default="auto")
-    q.add_argument("--timeout", type=int, default=config.DEFAULT_TIMEOUT_MIN,
-                   help="a limit on the total time, in minutes; 0 (the default) means none. Any run is "
-                        "stopped after %g minutes with no activity" % config.IDLE_STOP_MIN)
+    _run_options(q)
     q.add_argument("--priority", type=int, default=0, help="higher runs first")
     q.add_argument("--again", action="store_true", help="queue it even if the same job has already run")
     q.add_argument("--context", help="context window for Ollama jobs, e.g. 64K or 131072 (exo uses the model's own)")

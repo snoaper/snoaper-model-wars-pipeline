@@ -36,9 +36,33 @@ def snapshot(root):
             rel = p.relative_to(root).as_posix()
             if p.is_symlink():
                 files.append({"path": rel, "symlink_to": os.readlink(p)})
-            else:
+            elif p.is_file():
                 files.append({"path": rel, "bytes": p.stat().st_size, "sha256": sha256_file(p)})
     return files
+
+
+def scan_for_sign_ins(workspace, files, bundle, shapes=False):
+    """Look for a frontier sign-in in the build (workspace files) and in the run's own files (its events, logs and
+    prompt), before anything is zipped or kept. Bundle files that hold one are deleted at once. Returns what was found,
+    by file name only. shapes: also anything shaped like a sign-in (for runs that had one to hand)."""
+    from . import frontier
+    blobs = {}
+    for f in files:
+        if "symlink_to" in f:
+            continue
+        try:
+            blobs["build: " + f["path"]] = (Path(workspace) / f["path"]).read_bytes()
+        except OSError:
+            pass
+    for p in Path(bundle).iterdir():
+        # The checkpoint's uncompressed files were scanned before review.
+        if p.is_file() and p.name != "before-review.zip":
+            blobs[p.name] = p.read_bytes()
+    found = frontier.find_secrets(blobs, shapes=shapes)
+    for item in found:
+        if not item["file"].startswith("build: "):
+            (Path(bundle) / item["file"]).unlink(missing_ok=True)
+    return found
 
 
 def make_zip(root, dest, files):
@@ -91,6 +115,35 @@ def _get(d, keys):
     return d
 
 
+def _validate_wrapper(record, bundle):
+    """A completed trial must account for both independent turns, even if their totals happen to cancel out."""
+    wrapper = record.get("wrapper") or {}
+    passes = wrapper.get("passes") or []
+    if [p.get("stage") for p in passes] != ["Build", "Review"]:
+        return ["a complete intelligence wrapper trial needs a build and a review"]
+    problems = []
+    if _get(record, ("engine", "hosted")) or not wrapper.get("local_only"):
+        problems.append("an intelligence wrapper trial must be local")
+    isolation = wrapper.get("review_isolation") or {}
+    profile = bundle / "review-sandbox.sb"
+    if (not isolation.get("selftest_passed") or not profile.is_file()
+            or sha256_file(profile) != isolation.get("profile_sha256")):
+        problems.append("the review sandbox or its isolation checks could not be verified")
+    for p, filename in zip(passes, ("prompt.txt", "review-prompt.txt")):
+        label = p["stage"]
+        if p.get("exit_code") != 0 or p.get("stopped_for") or not p.get("requests"):
+            problems.append(f"{label} did not finish normally")
+        if p.get("models") != [_get(record, ("model", "id"))] or p.get("efforts") != [_get(record, ("effort", "requested"))]:
+            problems.append(f"{label} used a different model or effort")
+        if not (bundle / filename).is_file() or sha256_file(bundle / filename) != p.get("prompt_sha256"):
+            problems.append(f"{label} prompt doesn't match its saved hash")
+        usage, engine = p.get("usage") or {}, p.get("engine_usage") or {}
+        if any(usage.get(k) is None or usage[k] != engine.get(k)
+               for k in ("input_tokens", "cached_input_tokens", "output_tokens")):
+            problems.append(f"{label} token totals don't match the engine's")
+    return problems
+
+
 def validate(record, bundle_dir):
     """Everything that must be true before the run's sandbox may be deleted. Returns a list of problems."""
     problems = []
@@ -125,6 +178,8 @@ def validate(record, bundle_dir):
     if _get(record, ("isolation", "first_request_cached_tokens")) not in (0, None):
         problems.append("the first request reused cached input, so something carried over from an earlier run")
     bundle = Path(bundle_dir)
+    if record.get("intelligence_wrapper") and record.get("status") == "complete":
+        problems += _validate_wrapper(record, bundle)
     for f in (record.get("bundle_files") or []):
         p = bundle / f["path"]
         if not p.exists():

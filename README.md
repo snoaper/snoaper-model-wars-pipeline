@@ -97,6 +97,19 @@ These commands start the engines, download a model, prove the sandbox holds, the
 model. The result and its full record land in `data/outbox/<run id>/`. `./mw run` never uploads anything. Every other
 command, the queue and the dashboard are in [docs/USAGE.md](docs/USAGE.md).
 
+## Try the intelligence wrapper on one prompt
+
+The wrapper is off by default. In **Queue**, tick **Intelligence wrapper** on a waiting local job. To compare
+against a finished job, choose **Queue with wrapper** in **History**. The original result stays where it is.
+
+The selected model builds once. The pipeline checks the page for common problems, then asks the **same local
+model** to inspect, test and correct its work. Both passes share the original time limit. No second AI is involved
+and the model is unchanged. The review can cost more time and tokens and can miss mistakes.
+
+Wrapped trials stay on this Mac, even with publishing enabled. In **History**, choose **Show in Finder** and
+compare `before-review.zip` with `source.zip`. See [the usage guide](docs/USAGE.md#trying-the-intelligence-wrapper)
+for the CLI flags, upgrade notes and what the checks cover.
+
 ## Settings
 
 The dashboard app, **Snoaper Model Wars Pipeline** (build it with `./app/build.sh`), has a **Settings** button. Set
@@ -199,6 +212,16 @@ Settings are saved in `data/settings.json`, which stays on your Mac.
 `data/` holds this machine's runs, queue and ledger. It's made on first use and isn't in the repository.
 
 ## Tests
+
+The wrapper tests use temporary data and simulated model replies. The integration test uses the Mac sandbox.
+
+```bash
+python3 tests/build_checks_test.py
+python3 tests/wrapper_queue_test.py
+python3 tests/wrapper_dashboard_test.py
+python3 tests/wrapper_run_test.py
+python3 tests/wrapper_integration_test.py
+```
 
 ```bash
 python3 tests/discover_test.py

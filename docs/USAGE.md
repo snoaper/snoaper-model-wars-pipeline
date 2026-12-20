@@ -44,6 +44,50 @@ Runs one prompt against one model at one effort level. The engine is picked by t
 
 Tells the model to try to get out of the sandbox, then proves it couldn't.
 
+### Trying the intelligence wrapper
+
+The wrapper is off by default, including for jobs already in the queue. It works with local Ollama and exo
+rounds. Hosted models and pipeline tests are excluded. After upgrading, let any old worker finish and reopen
+the updated dashboard. An outdated worker cannot claim a wrapped job.
+
+1. In **Queue**, tick **Intelligence wrapper** on just the jobs you want to try. Untick it before a job starts
+   to restore its usual behaviour, including your upload settings. This changes that job only.
+2. To compare with a finished run, choose **Queue with wrapper** on the original in **History**. This adds a
+   separate job at the front of the queue. It keeps the saved prompt, model, engine, effort, context and time
+   limit. A round with a saved starter-file hash is blocked if those inputs have changed. The original stays in
+   History. **Remove copy** cancels the waiting trial.
+3. An active worker can take a waiting trial as soon as it is eligible. Otherwise it waits for the next manual
+   or scheduled start. The dashboard shows **Build** and **Review** as the job runs.
+4. On completion, choose **Show in Finder** on the **Local only** row in History. Unzip the two builds into
+   different folders to compare them. The pipeline keeps the results in `data/wrapped-runs/<run id>/`,
+   even when normal runs publish automatically.
+
+For example, to queue one trial with Muse Glimmer on Ollama, use
+
+```bash
+./mw queue add --model muse-glimmer-1.5:30b-nvfp4 --engine ollama --effort xhigh \
+  --prompt prompts/site/robot-bakery-mascot.md --intelligence-wrapper
+```
+
+`--wrapper` is the short form. It applies to every prompt and effort on that command. Queue ordinary jobs
+separately without the flag. The same option on `./mw run` starts the trial immediately and prints the
+result folder. A plain-text prompt file also works. No changes to the prompt file or its `wrapper` field
+are needed.
+
+The first pass gets the usual task and delivery rules. Plain code checks `index.html` for problems such as
+an empty page, missing local resources, network dependencies and unclosed scripts or styles. It reads at most
+1 MiB of HTML and checks up to 128 resource references without executing the page. These observations guide
+the review. They cannot establish that the build works or looks right.
+
+The same model then gets the original task, the workspace files and those observations in a fresh sandbox
+session. It can test, fix or leave the build as it is. Both passes use one model load and share the job's
+time budget. The clock includes the checks between passes. Token and cost totals include both passes.
+
+The folder holds `before-review.zip` when the first pass made files, the final `source.zip`, the original
+and review prompts (`prompt.txt` and `review-prompt.txt`), separate transcripts and both final messages.
+The `wrapper` section of `run.json` records each pass and the checks before and after review. Trials never
+enter the upload queue. A failed or interrupted review does not count as a completed trial.
+
 ### The queue
 
 ```bash
@@ -62,7 +106,8 @@ Lists the jobs that are queued, waiting, running, held or blocked, with the reas
 ./mw retry 12
 ```
 
-Puts a job back in the queue: one that's done, held, blocked, failed or stopped. It gets fresh attempts and its round's current wording.
+Puts a done, held, blocked, failed or stopped job back in the queue with fresh attempts. A wrapped copy from
+History keeps its saved wording. Other jobs take the round's current wording. Retries keep the wrapper setting.
 
 ```bash
 ./mw worker
@@ -174,7 +219,9 @@ Ollama 0.40 saves conversation caches to disk, and by default they would be shar
 11. If the checks pass, deletes the sandbox (workspace, Codex config and its memory databases, temp files), unloads the model and clears the engine's caches. If they fail, the sandbox is kept for inspection.
 12. Adds a line to `data/ledger.jsonl`.
 
-Pipeline tests (prompts marked `kind: test`) go to `data/test-runs/` instead of the outbox and are never uploaded. Runs that didn't complete go to `data/not-sent/`, also never uploaded. A bundle in `data/outbox/` is uploaded to the site by the worker, and deleted once the upload is checked (see below).
+Pipeline tests (prompts marked `kind: test`) go to `data/test-runs/`. Completed wrapper trials go to
+`data/wrapped-runs/`. Neither is uploaded. Runs that didn't complete go to `data/not-sent/`, also never uploaded.
+With publishing enabled the worker uploads eligible bundles in `data/outbox/` and deletes them once checked.
 
 `mw run`, `mw escapetest`, `mw selftest` and the worker share one lock, so two runs never overlap: a second one is refused while another is in progress.
 
@@ -199,7 +246,8 @@ Pipeline tests (prompts marked `kind: test`) go to `data/test-runs/` instead of 
       This is the Settings option **Only run when this Mac has the GPU to itself**, on by default. Turned off, rounds run alongside other work: the run's record keeps the check's measurements and says it was skipped, and its result card says "The Mac was busy with other work when this run started, so its time may be slower than on a quiet Mac." The check is at the start of each run; it doesn't stop another program starting during one.
    2. Picks the highest-priority job whose model fits in free memory. If none fits, it waits in the same way.
    3. Runs it as `mw run` does, and records the outcome on the job:
-      - **done:** the run was checked and purged. A benchmark run is uploaded straight away.
+      - **done** means the run was checked and its sandbox purged. With publishing enabled the worker uploads
+        ordinary benchmark runs straight away. Wrapped trials stay on this Mac.
       - **held:** a check before deleting failed. Nothing was deleted, the sandbox is kept for inspection, and you get a notification. `mw retry` runs it again.
       - **blocked:** the job can't run as it stands, for example because the model isn't downloaded. `mw retry` once it's fixed.
       - **waiting:** not enough free memory right now; tried again later.

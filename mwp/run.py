@@ -1,5 +1,6 @@
 """One Model Wars job, start to finish: isolate, load, run, record, package, check, purge."""
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -8,10 +9,11 @@ import time
 import uuid
 from pathlib import Path
 
-from . import blender, claude_code, codex, config, listing, live, package, pricing, quiet, sandbox, telemetry
+from . import blender, claude_code, codex, config, intelligence, listing, live, package, pricing, quiet, sandbox, telemetry
 from .egress import EgressGate
 from .engines import EngineError, route
-from .proxy import EngineProxy
+from .package import scan_for_sign_ins
+from .proxy import EngineProxy, is_loopback
 
 
 class RunBlocked(RuntimeError):
@@ -97,7 +99,7 @@ def plan_limit(text, now=None):
             "message": text[:300]}
 
 
-def stage_inputs(meta, workspace):
+def stage_inputs(meta, workspace, verify=False):
     """Copy the round's starter files (prompts.py fetched them from the site) into the workspace before the model
     starts. Returns {name: sha256}, so the files the model made can be told apart from the ones it was given."""
     from .prompts import INPUTS_DIR
@@ -109,6 +111,11 @@ def stage_inputs(meta, workspace):
             raise RunBlocked(f"the starter file {n} for this round is missing; ./mw prompts sync fetches it")
         shutil.copyfile(src, Path(workspace) / n)
         staged[n] = package.sha256_file(Path(workspace) / n)
+    if verify and meta.get("inputs_sha256"):
+        # A History copy reuses the saved prompt, even if a later sync replaced its starter files.
+        digest = hashlib.sha256(b"".join(n.encode() + b"\0" + bytes.fromhex(h) for n, h in staged.items()))
+        if digest.hexdigest() != meta["inputs_sha256"]:
+            raise RunBlocked("The starter files have changed since this prompt was saved. Queue the current round instead.")
     return staged
 
 
@@ -175,7 +182,7 @@ def compose_prompt(task, workspace, isolation_block=True, inputs=()):
             "Begin now. When finished, report the paths of all files you created.\n")
 
 
-def preflight(model_id, effort, engine="auto", log=print, context=None):
+def preflight(model_id, effort, engine="auto", log=print, context=None, intelligence_wrapper=False):
     """Everything that decides whether a job can run, without loading anything. Raises RunBlocked for problems that
     need fixing first; reports memory, which the caller checks."""
     if not config.CODEX_BIN.exists():
@@ -185,6 +192,8 @@ def preflight(model_id, effort, engine="auto", log=print, context=None):
     except EngineError as e:
         raise RunBlocked(str(e))
     hosted = getattr(eng, "HOSTED", False)
+    if intelligence_wrapper and (hosted or not is_loopback(eng.API)):
+        raise RunBlocked("The intelligence wrapper needs an engine on this Mac at a loopback address.")
     if eng.NAME == "ollama":
         eng.use_context(context)  # exo takes its context from the model, so a job's context only applies to Ollama
     if not hosted and not eng.is_up():
@@ -215,16 +224,22 @@ def preflight(model_id, effort, engine="auto", log=print, context=None):
 
 
 def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEFAULT_TIMEOUT_MIN, force=False,
-            log=print, job=None, quiet=None, on_start=None, prompt_source=None, context=None):
+            log=print, job=None, quiet=None, on_start=None, prompt_source=None, context=None, intelligence_wrapper=False):
     """Run one job. job and quiet (the machine-quiet check) are recorded when the worker runs it; on_start(run_id,
     run_dir, bundle) lets the worker note where the run lives, so an interrupted run can be cleaned up."""
     config.ensure_dirs()
     timeout_min = run_limit_min(timeout_min)
-    pre = preflight(model_id, effort, engine, log=log, context=context)
-    eng, model_id, routing, model, efforts = pre["engine"], pre["model_id"], pre["routing"], pre["model"], pre["efforts"]
-    hosted = bool(pre.get("hosted"))
     prompt_meta, task = load_prompt(prompt_path)
     prompt_kind = prompt_meta.get("kind", "benchmark")
+    if intelligence_wrapper and (engine not in ("auto", "exo", "ollama") or prompt_kind == "test"):
+        raise RunBlocked("The intelligence wrapper is only available for local rounds, outside pipeline tests.")
+    if intelligence_wrapper and not prompt_meta.get("category"):
+        prompt_meta["category"] = "custom"
+    pre = preflight(model_id, effort, engine, log=log, context=context, intelligence_wrapper=intelligence_wrapper)
+    eng, model_id, routing, model, efforts = pre["engine"], pre["model_id"], pre["routing"], pre["model"], pre["efforts"]
+    hosted = bool(pre.get("hosted"))
+    if intelligence_wrapper and hosted:
+        raise RunBlocked("The intelligence wrapper needs a local model.")
     if prompt_meta["internet"]:
         raise RunBlocked("this prompt allows internet access, which the sandbox doesn't support yet")
 
@@ -232,23 +247,30 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
     short = re.sub(r"[^a-z0-9.]+", "-", model_id.split("/")[-1].lower()).strip("-")
     run_id = f"{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}-{eng.NAME}-{short}-{effort}"
     # The sandbox folder has a neutral name so the model can't tell from its path what it is or what else ran.
-    run_dir = config.RUN_ROOT / uuid.uuid4().hex[:12]
+    run_root = config.RUN_ROOT / uuid.uuid4().hex[:12]
+    run_dir = run_root / "build" if intelligence_wrapper else run_root
     workspace = run_dir / "workspace"
     for sub in ("workspace", "home", "codex-home", "tmp") + (("claude-config",) if eng.NAME == "claude" else ()):
         (run_dir / sub).mkdir(parents=True, exist_ok=True)
-    bundle = config.OUTBOX / run_id
+    if intelligence_wrapper:
+        run_id += "-wrapped"
+    bundle = (config.WRAPPED_RUNS if intelligence_wrapper else config.OUTBOX) / run_id
     bundle.mkdir(parents=True)
     log(f"run {run_id}")
     if on_start:
-        on_start(run_id, run_dir, bundle)
+        on_start(run_id, run_root, bundle)
     live.begin(job_id=(job or {}).get("id"), run_id=run_id, model=listing.display_name(model), model_id=model_id,
                quantization=listing.quant_label(model.get("quantization")), effort=effort,
                context_tokens=model.get("context_length"), engine={"name": eng.NAME},
                round_title=prompt_meta.get("title") or prompt_meta["id"], round=prompt_meta.get("round"),
-               kind=prompt_kind, task=listing.task_of(task), device=listing.MACHINE)
+               kind=prompt_kind, task=listing.task_of(task), device=listing.MACHINE,
+               **({"intelligence_wrapper": True, "steps": [s for s in live.STEPS if s not in ("upload", "listed")]}
+                  if intelligence_wrapper else {}))
 
     record = {"schema": "model-wars-pipeline/run/1", "run_id": run_id, "status": None,
               "job": job or {"id": None, "launched_by": "mw run (by hand)"}}
+    if intelligence_wrapper:
+        record.update(intelligence_wrapper=True, wrapper={"version": 1, "passes": [], "local_only": True})
     try:
         # Fresh engine: nothing loaded, nothing cached from an earlier run.
         eng.unload_all()
@@ -286,7 +308,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         task = listing.task_of(task)
         # Only pipeline tests (such as the escape test) may leave out the isolation block.
         with_block = not (prompt_kind == "test" and str(prompt_meta.get("isolation_block", "true")).lower() == "false")
-        staged = stage_inputs(prompt_meta, workspace)
+        staged = stage_inputs(prompt_meta, workspace, verify=intelligence_wrapper)
         prompt_text = compose_prompt(task, os.path.realpath(workspace), isolation_block=with_block, inputs=list(staged))
         (bundle / "prompt.txt").write_text(prompt_text)
         prompt_sha = package.sha256_file(bundle / "prompt.txt")
@@ -295,6 +317,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             from . import frontier
             harness_app = next(p for p in frontier.claude_bin().parents if p.suffix == ".app")
         profile_path = sandbox.write_profile(run_dir, harness=[harness_app] if harness_app else ())
+        shutil.copy(profile_path, bundle / "sandbox.sb")
         sandbox.prepare_home(run_dir)
 
         counter = None
@@ -308,6 +331,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         else:
             proxy = EngineProxy(eng.API, config.PROXY_PORT, model_id, bundle / "requests.jsonl",
                                 bundle / "first-request.json",
+                                local_only=intelligence_wrapper,
                                 max_reply_tokens=placement.get("context_length") or model.get("context_length")).start()
             gate_host = None
         try:
@@ -334,6 +358,11 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                                          bundle / "events.jsonl", run_dir / "final-message.txt",
                                          bundle / "claude-stderr.log", idle_s=config.IDLE_STOP_MIN * 60,
                                          activity=lambda: proxy.last_activity, counter=counter, account=account)
+            elif intelligence_wrapper:
+                result, run_dir = intelligence.build_and_review(
+                    run_dir, bundle, proxy, model_id, effort, entry, limit_s, prompt_text, record["wrapper"], log,
+                    lambda ws: compose_prompt(task, str(ws), inputs=list(staged)))
+                workspace = run_dir / "workspace"
             else:
                 # SSL_CERT_FILE: one of Codex's clients (its ChatGPT workspace routing) loads trusted certificates
                 # through the Keychain service, which the sandbox keeps closed; it reads the system's file instead.
@@ -358,8 +387,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                     (run_dir / "codex-home" / "auth.json").unlink(missing_ok=True)
 
         final = run_dir / "final-message.txt"
-        (bundle / "final-message.txt").write_text(final.read_text() if final.exists() else "")
-        shutil.copy(profile_path, bundle / "sandbox.sb")
+        (bundle / "final-message.txt").write_text(final.read_text() if not final.is_symlink() and final.is_file() else "")
 
         if eng.NAME == "claude":
             tokens, engine_sum = claude_tokens(result, counter, effort)
@@ -373,7 +401,8 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                 "cache_write": usage.get("cache_write_input_tokens", 0),
                 "output": usage.get("output_tokens"),
                 "reasoning_output": usage.get("reasoning_output_tokens"),
-                "source": "Codex turn.completed usage",
+                "source": ("Sum of Codex turn.completed usage across passes" if intelligence_wrapper
+                           else "Codex turn.completed usage"),
             }
             if not eng.REPORTS_REASONING_TOKENS:
                 tokens["reasoning_output"] = None
@@ -427,6 +456,10 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             record["sign_in_refused"] = sign_in_refused(said)
 
         stderr_text = (bundle / ("claude-stderr.log" if eng.NAME == "claude" else "codex-stderr.log")).read_text()
+        if intelligence_wrapper and (bundle / "review-stderr.log").exists():
+            stderr_text += (bundle / "review-stderr.log").read_text()
+        if workspace.is_symlink() or not workspace.is_dir():
+            raise RuntimeError("The build workspace is no longer a directory.")
         files = package.snapshot(workspace)
         made = [f for f in files if staged.get(f["path"]) is None or staged[f["path"]] != f.get("sha256")]
         if status == "complete" and not made and prompt_kind != "test":
@@ -463,7 +496,8 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             "timing": {"submitted_at": iso(result["t_submit"]),
                        "finished_at": iso(result["t_turn_end"] or result["t_exit"]),
                        "elapsed_seconds": result["elapsed_seconds"],
-                       "boundary": "prompt handed to Codex -> Codex reports the turn finished",
+                       "boundary": ("first prompt handed to Codex -> last pass finished, including checks between passes"
+                                    if intelligence_wrapper else "prompt handed to Codex -> Codex reports the turn finished"),
                        "setup_seconds": setup_s, "model_load_seconds": placement["load_seconds"],
                        "time_limit_seconds": timeout_min * 60,
                        "idle_stop_seconds": config.IDLE_STOP_MIN * 60,
@@ -507,13 +541,13 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         package.write_json(bundle / "run.json", record)
         if not ran or not problems:
             live.step("wipe")
-            record["purge"] = purge(run_dir, eng)
+            record["purge"] = purge(run_root, eng)
             package.write_json(bundle / "run.json", record)
         else:
             # The sandbox stays for inspection, but the model is unloaded all the same: left loaded, it would hold
             # its memory (16 GB for Qwen3.8 on 20 December) and keep the next rounds waiting for memory.
             record["purge"] = {"done": False, "reason": "validation failed; the sandbox is kept for inspection",
-                               "sandbox": str(run_dir)}
+                               "sandbox": str(run_root)}
             try:
                 record["purge"]["unload"] = eng.unload_all()
                 record["purge"]["model_unloaded"] = True
@@ -540,28 +574,12 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                                 "bundle": str(bundle), "run_json_sha256": package.sha256_file(bundle / "run.json"),
                                 "zip_sha256": ((record.get("build") or {}).get("zip") or {}).get("sha256"),
                                 "at": iso(time.time()), **ledger_facts(record)}) + "\n")
+        if intelligence_wrapper and not (job or {}).get("id"):
+            outcome = record["status"]
+            if outcome == "complete":
+                outcome = "local" if record["validation"]["passed"] and record["purge"].get("done") else "held"
+            live.end(outcome, record.get("status_detail"))
     return record, bundle
-
-
-def scan_for_sign_ins(workspace, files, bundle, shapes=False):
-    """Look for a frontier sign-in in the build (workspace files) and in the run's own files (its events, logs and
-    prompt), before anything is zipped or kept. Bundle files that hold one are deleted at once. Returns what was found,
-    by file name only. shapes: also anything shaped like a sign-in (for runs that had one to hand)."""
-    from . import frontier
-    blobs = {}
-    for f in files:
-        try:
-            blobs["build: " + f["path"]] = (Path(workspace) / f["path"]).read_bytes()
-        except OSError:
-            pass
-    for p in Path(bundle).iterdir():
-        if p.is_file():
-            blobs[p.name] = p.read_bytes()
-    found = frontier.find_secrets(blobs, shapes=shapes)
-    for item in found:
-        if not item["file"].startswith("build: "):
-            (Path(bundle) / item["file"]).unlink(missing_ok=True)
-    return found
 
 
 class NoCounts:
@@ -651,6 +669,8 @@ def ledger_facts(record):
     model, eng, prompt = record.get("model") or {}, record.get("engine") or {}, record.get("prompt") or {}
     effort = record.get("effort")
     return {"device": listing.MACHINE, "kind": prompt.get("kind", "benchmark"),
+            **({"intelligence_wrapper": True, "wrapper_of": (record.get("job") or {}).get("wrapper_of")}
+               if record.get("intelligence_wrapper") else {}),
             "model": listing.display_name(model) if model.get("id") else None, "model_id": model.get("id"),
             "quantization": model.get("quantization"),
             "engine": eng.get("name"), "engine_version": eng.get("version"),

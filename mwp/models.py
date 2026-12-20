@@ -91,10 +91,7 @@ def restore_rounds(key):
         for j in removed:
             if key_of(j, names) != key and j["model"] != key:
                 continue
-            twin = db.execute("SELECT 1 FROM jobs WHERE id != ? AND model = ? AND engine = ? AND effort = ?"
-                              " AND prompt_sha256 = ? AND status IN ('queued', 'waiting', 'running', 'held')",
-                              (j["id"], j["model"], j["engine"], j["effort"], j["prompt_sha256"])).fetchone()
-            if twin:
+            if queue._duplicate(db, j, j["intelligence_wrapper"], again=True):
                 continue
             db.execute("UPDATE jobs SET status = 'queued', detail = NULL, finished_at = NULL, not_before = 0 WHERE id = ?",
                        (j["id"],))

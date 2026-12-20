@@ -211,6 +211,7 @@ def run(run_dir, prompt_text, timeout_s, events_path, final_path, stderr_path, i
                 t_done[0] = t
             elif kind == "error":
                 result["errors"].append(ev.get("message"))
+        p.stdout.close()
         p.wait()
         t_exit = time.time()
     result.update({

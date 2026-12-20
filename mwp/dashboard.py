@@ -4,6 +4,10 @@
   GET  /api/state               everything the page shows, as JSON
   POST /api/jobs/<id>/move      {"where": "top" | "up" | "down" | "bottom"}
   POST /api/jobs/<id>/context   {"tokens": 65536}                  (Ollama jobs only)
+  POST /api/jobs/<id>/wrapper   {"enabled": true | false}          (one waiting local round)
+  POST /api/jobs/<id>/wrapped-copy         queue a completed round again with the intelligence wrapper
+  POST /api/jobs/<id>/remove-wrapped-copy  remove just that copy while it is still waiting
+  POST /api/jobs/<id>/reveal-wrapped       select the local trial's source.zip in Finder
   POST /api/jobs/<id>/retry     put a finished job back at the top of the queue
   POST /api/models/delete       {"engine": "ollama" | "exo", "id": "..."}
   POST /api/worker/start        the Start button: run the queue now (mw worker), the next job first
@@ -21,6 +25,7 @@ import re
 import sys
 import shutil
 import socketserver
+import subprocess
 import threading
 import time
 import urllib.parse
@@ -556,7 +561,9 @@ def job_view(j, titles):
         "on_mac": info["on_mac"], "size_gb": info["size_gb"],
         "need_gb": None if info.get("hosted") else memory_needed(info, context),
         "hosted": bool(info.get("hosted")), "runs_on": info.get("where"),
-        "context_editable": engine == "ollama" and j["status"] in queue.READY,
+        "context_editable": engine == "ollama" and j["status"] in queue.READY and not j["wrapper_of"],
+        "intelligence_wrapper": bool(j["intelligence_wrapper"]), "wrapper_of": j["wrapper_of"],
+        "wrapper_editable": queue.can_wrap(j) and j["status"] in queue.READY and not j["wrapper_of"],
         "released": j["released"], "found_by": discovery_role(j["source"]),
     }
 
@@ -674,6 +681,29 @@ def models_list():
     return {"models": out, "off": sorted(switched)}
 
 
+def wrapped_zip(run_id, bundle):
+    """Only a regular archive in the run's expected folder. Neither the browser nor the build chooses a path."""
+    if not isinstance(run_id, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", run_id):
+        return None
+    root = config.WRAPPED_RUNS
+    folder = root / run_id
+    archive = folder / "source.zip"
+    if bundle != str(folder):
+        return None
+    try:
+        if not any(p.is_symlink() for p in (root, folder, archive)) and archive.is_file() and archive.resolve() == archive:
+            return archive
+    except (OSError, RuntimeError):
+        pass
+    return None
+
+
+def wrapped_job_zip(j):
+    if j and j["intelligence_wrapper"] and j["status"] == "done" and j["result"] == "complete":
+        return wrapped_zip(j["run_id"], j["bundle"])
+    return None
+
+
 def history(titles, ledger):
     receipts = {l["run_id"]: l for l in ledger if l.get("event") == "uploaded"}
     facts = {l["run_id"]: l for l in ledger if l.get("event") == "facts"}
@@ -730,13 +760,18 @@ def history(titles, ledger):
         if j["prompt_kind"] == "test" and (j["source"] or "").startswith("discovery test:"):
             passed_tests.setdefault(j["source"], j)
 
+    copies = queue.wrapped_copies()
+    switched_off = models.checker()
     for j in queue.jobs(("done", "failed", "held", "blocked", "stopped"), limit=60):
         v = job_view(j, titles)
         run_id = j["run_id"]
         seen.add(run_id)
         receipt = receipts.get(run_id)
         f = {**(runs.get(run_id) or {}), **(facts.get(run_id) or {})}
-        if j["status"] == "done":
+        archive = wrapped_job_zip(j)
+        if j["status"] == "done" and v["intelligence_wrapper"]:
+            chip, tone, note = "Local only", "blue", None if archive else "The local archive is unavailable."
+        elif j["status"] == "done":
             chip, tone = sent_state(j["upload"], receipt)
             note = None if tone in ("green", "grey") else j["upload"]
         elif j["status"] == "failed" and j["result"] == "void":
@@ -759,6 +794,11 @@ def history(titles, ledger):
             "model": v["model"], "effort": v["effort"], "context_label": v["context_label"], "engine": v["engine"],
             "round_title": v["round_title"], "chip": chip, "tone": tone, "note": note,
             "play_url": (receipt or {}).get("play_url"),
+            "intelligence_wrapper": v["intelligence_wrapper"], "wrapper_of": v["wrapper_of"],
+            "can_reveal_wrapped": bool(archive),
+            "wrapped_copy": copies.get(j["id"]),
+            "can_queue_wrapped_copy": (j["status"] == "done" and queue.can_wrap(j) and not v["intelligence_wrapper"]
+                                       and j["id"] not in copies and not switched_off(j)),
             "can_retry": j["status"] in ("failed", "held", "blocked", "stopped") and not settled,
             "tokens": (f.get("tokens") or {}).get("total"), "cost_usd": f.get("cost_usd"),
             "figures": six(run_id, f) if run_id else None,
@@ -777,8 +817,25 @@ def history(titles, ledger):
             "context_label": v.get("context_label") or ctx_label(f.get("context_tokens")),
             "engine": v.get("engine") or f.get("engine"), "round_title": v.get("round_title") or f.get("round_title"),
             "chip": "Void · redone", "tone": "amber", "note": l.get("status_detail"), "play_url": None,
+            "intelligence_wrapper": bool(f.get("intelligence_wrapper")), "wrapper_of": f.get("wrapper_of"),
             "can_retry": False, "tokens": (f.get("tokens") or {}).get("total"), "cost_usd": f.get("cost_usd"),
             "figures": six(run_id, f),
+        })
+    # Local-only trials made by hand (mw run) have neither a job nor an upload receipt.
+    for run_id, f in runs.items():
+        if (run_id in seen or f.get("job_id") or not f.get("intelligence_wrapper") or f.get("status") != "complete"
+                or not f.get("validated") or not f.get("purged")):
+            continue
+        seen.add(run_id)
+        archive = wrapped_zip(run_id, f.get("bundle"))
+        out.append({
+            "job_id": None, "run_id": run_id, "when": when(f.get("at")), "t": sort_key(f.get("at")),
+            "title": None, "model": f.get("model"), "effort": EFFORTS.get(f.get("effort"), f.get("effort")),
+            "context_label": ctx_label(f.get("context_tokens")), "engine": f.get("engine"),
+            "round_title": f.get("round_title") or f.get("prompt_id"), "chip": "Local only", "tone": "blue",
+            "note": str(archive) if archive else "The local archive is unavailable.",
+            "play_url": None, "can_retry": False, "intelligence_wrapper": True,
+            "tokens": (f.get("tokens") or {}).get("total"), "cost_usd": f.get("cost_usd"), "figures": six(run_id, f),
         })
     # Runs made by hand (mw run), which have no job.
     for run_id, receipt in receipts.items():
@@ -794,6 +851,7 @@ def history(titles, ledger):
             "round_title": titles.get("round:" + listed_round) if listed_round else (f.get("round_title") or "Pipeline prompt"),
             "chip": "Listed" if listed_round else "Stored", "tone": "green" if listed_round else "grey", "note": None,
             "play_url": receipt.get("play_url"), "can_retry": False,
+            "intelligence_wrapper": bool(f.get("intelligence_wrapper")),
             "tokens": (f.get("tokens") or {}).get("total"), "cost_usd": f.get("cost_usd"),
             "figures": six(run_id, f),
         })
@@ -1025,7 +1083,7 @@ def running_view(titles):
                                         "started_at", "building_started", "tokens", "speed", "cost_usd", "memory",
                                         "gpu_pct", "cpu_pct", "peaks", "last_activity", "streaming", "outcome", "reached",
                                         "outcome_detail", "ended_at", "status", "elapsed_seconds", "sandbox_checks",
-                                        "updated_at", "price_source")}
+                                        "updated_at", "price_source", "intelligence_wrapper", "wrapper_stage")}
         arena["priced"] = None if "cost_usd" not in lv else lv["cost_usd"] is not None
         if lv.get("step") == "done" and lv.get("cost_usd") is None:   # a price found after the run fills the gap
             later = priced_later(read_ledger()).get(lv.get("run_id"))
@@ -1104,9 +1162,11 @@ _stop_lock = threading.Lock()
 
 
 def act(path, body):
-    m = re.fullmatch(r"/api/jobs/(\d+)/(move|context|retry)", path)
+    m = re.fullmatch(r"/api/jobs/(\d{1,19})/(move|context|retry|wrapper|wrapped-copy|remove-wrapped-copy|reveal-wrapped)", path)
     if m:
         jid, what = int(m.group(1)), m.group(2)
+        if not 0 < jid < 2**63:
+            return 400, {"error": "Invalid job number"}
         if what == "move":
             ok, why = queue.move(jid, body.get("where"), skip=models.checker())
         elif what == "context":
@@ -1117,6 +1177,27 @@ def act(path, body):
             if tokens not in CONTEXTS:
                 return 400, {"error": f"choose one of {CONTEXTS}"}
             ok, why = queue.set_context(jid, tokens)
+        elif what == "wrapper":
+            if not isinstance(body.get("enabled"), bool):
+                return 400, {"error": "Choose true or false for enabled"}
+            ok, why = queue.set_intelligence_wrapper(jid, body["enabled"])
+        elif what == "wrapped-copy":
+            ok, why = queue.queue_wrapped_copy(jid)
+            if ok:
+                return 200, {"ok": True, "job_id": ok}
+        elif what == "remove-wrapped-copy":
+            ok, why = queue.cancel_wrapped_copy(jid)
+        elif what == "reveal-wrapped":
+            if body:
+                return 400, {"error": "The job number alone identifies the archive"}
+            archive = wrapped_job_zip(queue.get(jid))
+            if not archive:
+                return 409, {"error": "There is no completed local trial archive for this job"}
+            try:
+                subprocess.run(["/usr/bin/open", "-R", str(archive)], check=True, timeout=5)
+            except (OSError, subprocess.SubprocessError):
+                return 409, {"error": "Finder could not show the local archive"}
+            return 200, {"ok": True}
         else:
             ok, why = queue.retry(jid, top=True)
         return (200, {"ok": True}) if ok else (409, {"error": why})

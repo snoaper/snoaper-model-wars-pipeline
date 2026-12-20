@@ -409,7 +409,7 @@ def _by_hand(name):
     """Jobs already run for this Ollama model (any of its tags, or an exo build of it), not by discovery."""
     out = []
     for j in queue.jobs(limit=2000):
-        if (j["source"] or "").startswith("discovery"):
+        if j["intelligence_wrapper"] or (j["source"] or "").startswith("discovery"):
             continue
         model = j["model"].lower()
         if model.startswith(name + ":") or (model.startswith("mlx-community/")
