@@ -86,7 +86,8 @@ auth["tokens"]["refresh_token"] = "rt-refreshed-" + "r" * 30
 json.dump(auth, open(auth_path, "w"))
 open("index.html", "w").write("<!doctype html><title>Fake ChatGPT build</title>")
 final = sys.argv[sys.argv.index("-o") + 1]
-ok = 'model_provider = "openai"' in cfg and 'forced_login_method = "chatgpt"' in cfg and os.environ.get("HTTPS_PROXY")
+ok = ('model_provider = "openai"' in cfg and 'forced_login_method = "chatgpt"' in cfg and os.environ.get("HTTPS_PROXY")
+      and os.path.isfile(os.environ.get("SSL_CERT_FILE", "")) and open(os.environ["SSL_CERT_FILE"]).read(10))
 open(final, "w").write("made index.html" + (" CONFIG_OK" if ok else " CONFIG_WRONG"))
 print(json.dumps({"type": "thread.started"}), flush=True)
 print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 5000, "cached_input_tokens": 3000, "output_tokens": 700, "reasoning_output_tokens": 300}}), flush=True)

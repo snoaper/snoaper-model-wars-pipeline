@@ -22,6 +22,8 @@ class RunBlocked(RuntimeError):
         self.transient = transient
 
 
+CERT_FILE = "/etc/ssl/cert.pem"   # the system's trusted certificates, readable in the sandbox
+
 def iso(t):
     return dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
@@ -277,9 +279,12 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                                          bundle / "claude-stderr.log", idle_s=config.IDLE_STOP_MIN * 60,
                                          activity=lambda: proxy.last_activity, counter=counter)
             else:
+                # SSL_CERT_FILE: one of Codex's clients (its ChatGPT workspace routing) loads trusted certificates
+                # through the Keychain service, which the sandbox keeps closed; it reads the system's file instead.
                 gate_env = ({"HTTPS_PROXY": f"http://127.0.0.1:{config.PROXY_PORT}",
                              "https_proxy": f"http://127.0.0.1:{config.PROXY_PORT}",
-                             "NO_PROXY": "localhost,127.0.0.1", "no_proxy": "localhost,127.0.0.1"} if hosted else None)
+                             "NO_PROXY": "localhost,127.0.0.1", "no_proxy": "localhost,127.0.0.1",
+                             "SSL_CERT_FILE": CERT_FILE} if hosted else None)
                 result = codex.run(run_dir, prompt_text, limit_s, bundle / "events.jsonl",
                                    run_dir / "final-message.txt", bundle / "codex-stderr.log",
                                    idle_s=config.IDLE_STOP_MIN * 60, activity=lambda: proxy.last_activity,
