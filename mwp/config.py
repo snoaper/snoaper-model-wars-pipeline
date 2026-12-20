@@ -135,6 +135,8 @@ OLLAMA_CONTEXT_LENGTH = int(os.environ.get("MWP_OLLAMA_CONTEXT_LENGTH", "131072"
 # Architectures the installed exo can't run yet. Models built on them go to Ollama instead.
 EXO_UNSUPPORTED_ARCHITECTURES = {
     "qwen4_moe": "exo 1.0.71 and mlx-lm don't support Qwen 4 yet (exo issue opened 17 December 2026)",
+    "muse_glimmer": "exo 1.0.71's MLX doesn't support Muse Glimmer yet: its runner stops with \"Model type muse_glimmer "
+                    "not supported\" (20 December 2026)",
 }
 
 # Measured memory use of each model once loaded, so the memory check doesn't rely on its size on disk.
