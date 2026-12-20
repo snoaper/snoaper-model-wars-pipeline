@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         buildMenu()
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "mwp")  // the page says when focus mode turns on or off
+        config.mediaTypesRequiringUserActionForPlayback = []  // the upload fanfare plays without a click first
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self

@@ -69,6 +69,10 @@ h1{font-size:26px;font-weight:700;letter-spacing:-0.01em}
 .theme{display:flex;padding:3px;gap:2px;border-radius:999px;background:var(--chip)}
 .theme button{min-height:44px;padding:0 16px;border:0;border-radius:999px;cursor:pointer;display:flex;align-items:center;gap:6px;font:600 13px Inter,system-ui,sans-serif;background:transparent;color:var(--text2)}
 .theme button[aria-pressed=true]{background:var(--panel);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.cheer{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border-radius:999px;background:var(--chip);font:600 13px Inter,system-ui,sans-serif;color:var(--text2);cursor:pointer}
+.cheer input{width:18px;height:18px;margin:0;accent-color:var(--accent);cursor:pointer}
+.cheer:has(input:checked){color:var(--text)}
+.cheer:has(input:focus-visible){outline:2px solid var(--blue);outline-offset:2px}
 
 /* milestones */
 .ms ol{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:10px}
@@ -423,6 +427,49 @@ function put(id, html) {
   if (keep) { const b = el.querySelector(`[data-key="${CSS.escape(keep)}"]`); if (b && !b.disabled) b.focus(); }
 }
 
+// ---------- Celebrate uploads ----------
+// The header's tick box: each time a run's upload finishes (it turns Listed or Stored in History), a short fanfare
+// plays. It's made with Web Audio on this Mac: no sound file, nothing downloaded. The choice is kept on this Mac.
+let cheerCtx = null, cheerSeen = null;
+function cheerOn() { try { return localStorage.getItem("mw-cheer") === "1"; } catch (e) { return false; } }
+function cheerAudio() {
+  if (!cheerCtx) { const A = window.AudioContext || window.webkitAudioContext; if (!A) return null; cheerCtx = new A(); }
+  if (cheerCtx.state === "suspended") cheerCtx.resume().catch(() => {});
+  return cheerCtx;
+}
+function celebrate() {
+  const ctx = cheerAudio();
+  if (!ctx) return false;
+  const t0 = ctx.currentTime + 0.05, out = ctx.createGain();
+  out.gain.value = 0.5;
+  out.connect(ctx.destination);
+  const note = (f, at, len, type, vol) => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(vol, at + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + len);
+    o.connect(g); g.connect(out);
+    o.start(at); o.stop(at + len + 0.05);
+  };
+  [523.25, 659.25, 783.99].forEach((f, i) => note(f, t0 + i * 0.11, 0.18, "triangle", 0.35));   // a rising C, E, G …
+  [1046.5, 1318.5, 1568.0].forEach((f) => note(f, t0 + 0.36, 0.9, "triangle", 0.22));          // … into a held C major
+  note(523.25, t0 + 0.36, 0.9, "sine", 0.25);
+  for (let i = 0; i < 9; i++) note(1800 + Math.random() * 2200, t0 + 0.45 + i * 0.07 + Math.random() * 0.03, 0.12, "sine", 0.08);   // sparkles
+  return true;
+}
+// After each poll: a run that has just turned Listed or Stored is a finished upload. Runs already there when the
+// page opened don't count, so opening the dashboard plays nothing.
+function checkUploads() {
+  if (!S || !Array.isArray(S.history) || (S.errors && S.errors.history)) return 0;
+  const done = S.history.filter((h) => h.run_id && (h.chip === "Listed" || h.chip === "Stored")).map((h) => h.run_id);
+  if (cheerSeen === null) { cheerSeen = new Set(done); return 0; }
+  const fresh = done.filter((id) => !cheerSeen.has(id));
+  for (const id of fresh) cheerSeen.add(id);
+  if (fresh.length && cheerOn()) celebrate();   // several at once: one fanfare
+  return fresh.length;
+}
+
 // ---------- Queue search ----------
 // Each space-separated word is matched on its own, anywhere in a box's visible text, ignoring case; a box shows if
 // it has any of them, so two words in different boxes bring up both. * stands for any run of letters within a word.
@@ -566,7 +613,8 @@ function header() {
       <div class="theme" role="group" aria-label="Screen">
         <button type="button" data-act="theme" data-v="light" data-key="th-l" aria-pressed="${t === "light"}">${ICON.sun}Light</button>
         <button type="button" data-act="theme" data-v="dark" data-key="th-d" aria-pressed="${t === "dark"}">${ICON.moon}Dark</button>
-      </div></div>`;
+      </div>
+      <label class="cheer" for="cheer-box" title="Plays a short fanfare on this Mac each time a run's upload finishes"><input id="cheer-box" type="checkbox" data-key="cheer" ${cheerOn() ? "checked" : ""}>Celebrate uploads</label></div>`;
 }
 
 function milestones() {
@@ -1546,6 +1594,7 @@ async function poll() {
     S = await r.json();
     skew = S.now - Date.now() / 1000;
     online = true;
+    checkUploads();
   } catch (e) {
     online = false;
   }
@@ -1584,6 +1633,15 @@ document.addEventListener("click", async (ev) => {
   poll();
 });
 
+document.addEventListener("change", (ev) => {   // Celebrate uploads: ticked, it plays once so you hear it
+  if (ev.target.id !== "cheer-box") return;
+  const on = ev.target.checked;
+  try { localStorage.setItem("mw-cheer", on ? "1" : "0"); } catch (e) {}
+  if (on) { celebrate(); toast("A fanfare will play each time an upload finishes"); }
+  last.hdr = null; render();
+});
+// Browsers start sound only after a click or key press: any one wakes it, so the next fanfare plays.
+for (const t of ["pointerdown", "keydown"]) document.addEventListener(t, () => { if (cheerOn()) cheerAudio(); }, {passive: true});
 document.addEventListener("change", async (ev) => {
   const n = ev.target.closest("input[data-acct]");   // an account's name, in Settings: saved when it's changed
   if (n) {
