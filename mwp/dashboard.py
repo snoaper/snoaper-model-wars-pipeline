@@ -922,8 +922,9 @@ def running_view(titles):
     job = job_view(run[0], titles) if run else None
     if job and lv.get("job_id") not in (None, job["id"]):
         lv = {}
-    if not job and lv.get("outcome") == "stopped":
-        lv = {}   # an emergency stop clears the steps and the Arena: the stopped job is in History
+    if not job and (lv.get("step") == "done" or lv.get("outcome") == "stopped"):
+        lv = {}   # a finished (or emergency-stopped) run has moved to History: the steps and the Arena go empty
+                  # until the next job starts
     arena = None
     if lv:
         eng = lv.get("engine") or {}

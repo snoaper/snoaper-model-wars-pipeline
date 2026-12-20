@@ -63,6 +63,14 @@ check("History shows it as Stopped, with Retry", row and row["chip"] == "Stopped
 job, arena = dashboard.running_view(titles)
 check("the steps and the Arena clear after an emergency stop", job is None and arena is None, arena)
 
+# ---- a finished run moves to History: the middle goes empty until the next job starts ----
+from mwp import live  # noqa: E402
+live.begin(job_id=first, run_id="finished-run", model="m", effort="high", task="Make a thing.")
+live.end("listed", "uploaded, verified and listed", job_id=first)
+job, arena = dashboard.running_view(titles)
+check("...the run had reached the dashboard while it ran", (live.read() or {}).get("step") == "done")
+check("the steps and the Arena clear once a run has finished and nothing else runs", job is None and arena is None, arena)
+
 # ---- Retry puts it first in line, with the round's current wording ----
 prompt.write_text("---\nid: test-round\ntitle: Test round\n---\nMake a better thing.\n")
 again, why = queue.retry(first, top=True)

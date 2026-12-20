@@ -576,8 +576,10 @@ function arena() {
   const a = S.arena, m = S.machine || {}, e = S.engines || {};
   if (!a) {
     const n = (S.waiting || [])[0];
-    return `<div class="idle"><h2 id="arena-h" class="mtitle">Waiting for the next job</h2>
-      <span class="round">${n ? esc("Next: " + titleOf(n.model, n.effort, n.context_label) + " · " + n.round_title) : "The queue is empty"}</span></div>`;
+    const why = n && n.status === "waiting" && n.detail ? n.detail : "";   // e.g. the Mac isn't quiet, or a plan's floor
+    return `<div class="idle"><h2 id="arena-h" class="mtitle">Nothing running</h2>
+      <span class="round">${n ? esc("Next: " + titleOf(n.model, n.effort, n.context_label) + " · " + n.round_title) : "The queue is empty"}</span>
+      ${why ? `<span class="small">Waiting: ${esc(why)}</span>` : ""}</div>`;
   }
   const ended = a.step === "done";
   const t0 = a.started_at || now();
