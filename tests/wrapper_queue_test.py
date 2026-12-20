@@ -23,6 +23,7 @@ class WrapperQueue(unittest.TestCase):
         config.ensure_dirs()
         queue.DB = config.DATA / (self._testMethodName + ".db")
         config.SETTINGS_FILE.unlink(missing_ok=True)
+        config.save_settings({"intelligence_wrapper_on": True})   # each test starts from fresh settings
         self.prompt = config.DATA / "one.md"
         self.prompt.write_text("---\nid: one\nwrapper: none\n---\nOriginal task.\n")
         self.other = config.DATA / "two.md"

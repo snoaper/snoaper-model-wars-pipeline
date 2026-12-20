@@ -349,7 +349,7 @@ li.job.joboff{opacity:.62}
         <span id="q-find-how" class="small">Spaces separate words: a box shows if it has any of them. * stands for any letters, so med* finds MedGemma2.</span>
       </div>
       <p id="q-none" class="empty" hidden aria-live="polite"></p>
-      <details class="wrap-help small">
+      <details class="wrap-help small" id="wrap-help" hidden>
         <summary>Intelligence wrapper · Local only</summary>
         <p id="wrapper-help">The same local model gets a second pass to check, test and fix its own build. Both passes share the workspace files and original time limit. Wrapped results stay on this Mac.</p>
       </details>
@@ -670,6 +670,8 @@ function runningCard() {
 }
 
 function waitingList() {
+  // The wrapper's help shows only while it's switched on in Settings, or a job still has it on.
+  $("wrap-help").hidden = !(S.intelligence_wrapper_on || (S.waiting || []).some(j => j.intelligence_wrapper));
   const w = S.waiting || [];
   if (S.errors && S.errors.waiting) return `<li class="empty">Couldn't read the queue: ${esc(S.errors.waiting)}</li>`;
   if (!w.length) return `<li class="empty">Nothing waiting. The daily run at ${esc((S.schedule || {}).time || "06:00")} queues new models.</li>`;
@@ -1479,6 +1481,10 @@ function settingsForm() {
       <label class="scheck" for="sf-only_when_quiet"><input id="sf-only_when_quiet" type="checkbox" aria-describedby="sf-only_when_quiet-note" ${st.only_when_quiet !== false ? "checked" : ""}>Only run when this Mac has the GPU to itself</label>
       <span class="note" id="sf-only_when_quiet-note">On (recommended): a round waits until no other heavy work is using the GPU, CPU or memory, so its time and speed are genuine. Off: rounds run alongside other work, and each one's record and result card say the Mac was busy.</span>
     </fieldset>
+    <fieldset><legend>Experiments</legend>
+      <label class="scheck" for="sf-intelligence_wrapper_on"><input id="sf-intelligence_wrapper_on" type="checkbox" aria-describedby="sf-intelligence_wrapper_on-note" ${st.intelligence_wrapper_on === true ? "checked" : ""}>Intelligence wrapper</label>
+      <span class="note" id="sf-intelligence_wrapper_on-note">Off (the default): no round uses it, and its controls are hidden. On: tick it on a waiting local round in Queue, or use Queue with wrapper in History, and the same model reviews and fixes its own build in a second pass. Wrapped trials stay on this Mac and are never uploaded.</span>
+    </fieldset>
     <p class="serr" id="set-err" role="alert"></p>
     <div class="sfoot"><button type="button" class="plain" data-sact="close">Cancel</button><button type="submit" class="ctl go">Save settings</button></div>
   </form>`;
@@ -1511,6 +1517,8 @@ async function saveSettings() {
   if (box && box.checked !== !!st.upload_on) ch.upload_on = box.checked;
   const sole = $("sf-only_when_quiet");
   if (sole && sole.checked !== (st.only_when_quiet !== false)) ch.only_when_quiet = sole.checked;
+  const wrap = $("sf-intelligence_wrapper_on");
+  if (wrap && wrap.checked !== (st.intelligence_wrapper_on === true)) ch.intelligence_wrapper_on = wrap.checked;
   if (!Object.keys(ch).length) { $("settings").close(); return; }
   try {
     SET = await post("/api/settings", ch);

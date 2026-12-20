@@ -481,6 +481,10 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                 models.remove_rounds()   # a model switched off in the Models list isn't worked on: its rounds leave
                 switched_off = models.checker()   # the queue (any queued since, too); the filter is a second guard
                 jobs = [j for j in queue.ready() if not switched_off(j)]
+                if not queue.wrapper_on():   # the Settings switch is off: a wrapped job waits until it's on again
+                    for j in (j for j in jobs if j["intelligence_wrapper"]):
+                        queue.wait(j["id"], queue.WRAPPER_OFF)
+                    jobs = [j for j in jobs if not j["intelligence_wrapper"]]
                 if not jobs:
                     later = [j for j in queue.jobs(["queued", "waiting"])
                              if j["not_before"] > time.time() and not switched_off(j)]

@@ -15,6 +15,7 @@ TEMP = tempfile.TemporaryDirectory(prefix="mwp-wrapper-run-")
 os.environ.update(MWP_DATA=str(Path(TEMP.name) / "data"), MWP_RUN_ROOT=str(Path(TEMP.name) / "runs"))
 sys.path.insert(0, str(ROOT))
 from mwp import codex, config, discover, intelligence, package, prompts, queue, run, sandbox, upload, worker  # noqa: E402
+config.save_settings({"intelligence_wrapper_on": True})   # off by default; these tests use it (see wrapper_switch_test)
 from mwp.proxy import EngineProxy, is_loopback  # noqa: E402
 
 

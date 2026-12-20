@@ -16,6 +16,7 @@ os.environ["MWP_DATA"] = str(Path(TEMP.name) / "data")
 os.environ["MWP_RUN_ROOT"] = str(Path(TEMP.name) / "runs")
 sys.path.insert(0, str(ROOT))
 from mwp import config, dashboard, live, queue  # noqa: E402
+config.save_settings({"intelligence_wrapper_on": True})   # off by default; these tests use it (see wrapper_switch_test)
 
 JSC = Path("/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc")
 

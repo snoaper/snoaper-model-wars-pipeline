@@ -46,8 +46,13 @@ Tells the model to try to get out of the sandbox, then proves it couldn't.
 
 ### Trying the intelligence wrapper
 
-The wrapper is off by default, including for jobs already in the queue. It works with local Ollama and exo
-rounds. Hosted models and pipeline tests are excluded. After upgrading, let any old worker finish and reopen
+The whole feature is switched off until you switch it on: **Settings > Experiments > Intelligence wrapper**.
+While it's off, no job can use it, its Queue tick boxes and **Queue with wrapper** buttons are hidden, and
+`mw queue add --wrapper` and `mw run --wrapper` are refused. A job that already has it waits until the switch is
+on again; untick it on that job to run it normally.
+
+Once switched on, the wrapper is still off for each job, including jobs already in the queue. It works with local
+Ollama and exo rounds. Hosted models and pipeline tests are excluded. After upgrading, let any old worker finish and reopen
 the updated dashboard. An outdated worker cannot claim a wrapped job.
 
 1. In **Queue**, tick **Intelligence wrapper** on just the jobs you want to try. Untick it before a job starts

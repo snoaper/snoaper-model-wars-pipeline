@@ -283,6 +283,7 @@ def save_settings(body):
               "exo_app": "exo app", "ollama_app": "Ollama app", "model_folder_limit_gb": "Model folder limit",
               "daily_at": "Daily start time", "upload_on": "Upload", "publish": "Publishing",
               "only_when_quiet": "Only run when this Mac has the GPU to itself",
+              "intelligence_wrapper_on": "Intelligence wrapper",
               "usage_floor_chatgpt": "ChatGPT: keep at least", "usage_floor_claude": "Claude: keep at least",
               "usage_floor_google": "Google: keep at least", "usage_floors": "Keep at least"}
     unknown = [k for k in body if k not in labels]
@@ -290,7 +291,7 @@ def save_settings(body):
         return False, "can't change " + ", ".join(sorted(unknown))
     ch = {}
     for k, v in body.items():
-        if k in ("upload_on", "only_when_quiet"):
+        if k in ("upload_on", "only_when_quiet", "intelligence_wrapper_on"):
             if not isinstance(v, bool):
                 return False, f"{labels[k]}: on or off"
             ch[k] = v
@@ -563,7 +564,8 @@ def job_view(j, titles):
         "hosted": bool(info.get("hosted")), "runs_on": info.get("where"),
         "context_editable": engine == "ollama" and j["status"] in queue.READY and not j["wrapper_of"],
         "intelligence_wrapper": bool(j["intelligence_wrapper"]), "wrapper_of": j["wrapper_of"],
-        "wrapper_editable": queue.can_wrap(j) and j["status"] in queue.READY and not j["wrapper_of"],
+        "wrapper_editable": (queue.can_wrap(j) and j["status"] in queue.READY and not j["wrapper_of"]
+                             and (bool(j["intelligence_wrapper"]) or queue.wrapper_on())),   # off: only switching it off
         "released": j["released"], "found_by": discovery_role(j["source"]),
     }
 
@@ -761,6 +763,7 @@ def history(titles, ledger):
             passed_tests.setdefault(j["source"], j)
 
     copies = queue.wrapped_copies()
+    wrap_on = queue.wrapper_on()   # the Settings switch: off hides Queue with wrapper
     switched_off = models.checker()
     for j in queue.jobs(("done", "failed", "held", "blocked", "stopped"), limit=60):
         v = job_view(j, titles)
@@ -797,7 +800,7 @@ def history(titles, ledger):
             "intelligence_wrapper": v["intelligence_wrapper"], "wrapper_of": v["wrapper_of"],
             "can_reveal_wrapped": bool(archive),
             "wrapped_copy": copies.get(j["id"]),
-            "can_queue_wrapped_copy": (j["status"] == "done" and queue.can_wrap(j) and not v["intelligence_wrapper"]
+            "can_queue_wrapped_copy": (wrap_on and j["status"] == "done" and queue.can_wrap(j) and not v["intelligence_wrapper"]
                                        and j["id"] not in copies and not switched_off(j)),
             "can_retry": j["status"] in ("failed", "held", "blocked", "stopped") and not settled,
             "tokens": (f.get("tokens") or {}).get("total"), "cost_usd": f.get("cost_usd"),
@@ -1122,6 +1125,7 @@ def state():
         "history": part("history", lambda: history(titles, ledger), []), "lifetime": part("lifetime", lambda: lifetime(ledger), {}),
         "folder": part("folder", lambda: model_folder(titles, ledger), lambda e: {"error": e}),
         "discovery": part("discovery", discovery_view, lambda e: {"error": e}),
+        "intelligence_wrapper_on": part("wrapper switch", queue.wrapper_on, False),
         "idle_stop_min": config.IDLE_STOP_MIN, "worker": part("worker", worker.status, {}), "project": str(config.PROJECT), "data": str(config.DATA), "contexts": [{"tokens": c, "label": ctx_label(c)} for c in CONTEXTS],
     }
     if errors:

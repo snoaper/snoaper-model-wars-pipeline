@@ -231,6 +231,8 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
     timeout_min = run_limit_min(timeout_min)
     prompt_meta, task = load_prompt(prompt_path)
     prompt_kind = prompt_meta.get("kind", "benchmark")
+    if intelligence_wrapper and config.settings().get("intelligence_wrapper_on") is not True:
+        raise RunBlocked("The intelligence wrapper is switched off in Settings.")
     if intelligence_wrapper and (engine not in ("auto", "exo", "ollama") or prompt_kind == "test"):
         raise RunBlocked("The intelligence wrapper is only available for local rounds, outside pipeline tests.")
     if intelligence_wrapper and not prompt_meta.get("category"):

@@ -99,7 +99,8 @@ command, the queue and the dashboard are in [docs/USAGE.md](docs/USAGE.md).
 
 ## Try the intelligence wrapper on one prompt
 
-The wrapper is off by default. In **Queue**, tick **Intelligence wrapper** on a waiting local job. To compare
+The wrapper is switched off: first switch it on in **Settings > Experiments**. Then, in **Queue**, tick
+**Intelligence wrapper** on a waiting local job. To compare
 against a finished job, choose **Queue with wrapper** in **History**. The original result stays where it is.
 
 The selected model builds once. The pipeline checks the page for common problems, then asks the **same local
@@ -217,6 +218,7 @@ The wrapper tests use temporary data and simulated model replies. The integratio
 
 ```bash
 python3 tests/build_checks_test.py
+python3 tests/wrapper_switch_test.py
 python3 tests/wrapper_queue_test.py
 python3 tests/wrapper_dashboard_test.py
 python3 tests/wrapper_run_test.py

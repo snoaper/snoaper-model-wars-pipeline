@@ -26,6 +26,7 @@ with socket.socket() as sock:
                       MWP_DATA=str(TMP / "data"), MWP_CODEX=str(CLI), NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
 sys.path.insert(0, str(ROOT))
 from mwp import config, frontier, live, pricing, queue, run, sandbox, telemetry, upload, worker  # noqa: E402
+config.save_settings({"intelligence_wrapper_on": True})   # off by default; these tests use it (see wrapper_switch_test)
 
 CLI.parent.mkdir(parents=True)
 CLI.write_text(r'''#!/usr/bin/python3 -I

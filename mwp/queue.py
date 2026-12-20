@@ -25,6 +25,7 @@ DB = config.DATA / "queue.db"
 READY = ("queued", "waiting")
 OPEN = ("queued", "waiting", "running")
 WRAPPER_HELP = "the intelligence wrapper is only available for local rounds, excluding pipeline tests"
+WRAPPER_OFF = "the intelligence wrapper is switched off in Settings"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -102,6 +103,11 @@ def _event(db, job_id, event, detail=None):
                (job_id, now_iso(), event, detail if detail is None or isinstance(detail, str) else json.dumps(detail)))
 
 
+def wrapper_on():
+    """The Settings switch for the whole feature. Off (the default): nothing can be queued with the wrapper."""
+    return config.settings().get("intelligence_wrapper_on") is True
+
+
 def can_wrap(job):
     """Keep the extra turns on a single local model. Discovery's smoke tests always run normally."""
     return job["engine"] in ("auto", "ollama", "exo") and job["prompt_kind"] != "test"
@@ -152,6 +158,8 @@ def add(model, prompt_path, effort, engine="auto", timeout_min=config.DEFAULT_TI
         return None, "intelligence_wrapper must be true or false"
     if intelligence_wrapper:
         from . import models
+        if not wrapper_on():
+            return None, WRAPPER_OFF
         if not can_wrap(job):
             return None, WRAPPER_HELP
         if models.checker()(job):
@@ -171,6 +179,8 @@ def set_intelligence_wrapper(job_id, enabled):
     from . import models
     if not isinstance(enabled, bool):
         return None, "enabled must be true or false"
+    if enabled and not wrapper_on():
+        return None, WRAPPER_OFF   # switching it off on a job is always allowed
     switched_off = models.checker()
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -197,6 +207,8 @@ def set_intelligence_wrapper(job_id, enabled):
 def queue_wrapped_copy(job_id):
     """Try a completed round with the wrapper, using the original saved prompt and leaving History intact."""
     from . import models
+    if not wrapper_on():
+        return None, WRAPPER_OFF
     switched_off = models.checker()
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
