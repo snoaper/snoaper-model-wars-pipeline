@@ -102,6 +102,12 @@ h1{font-size:26px;font-weight:700;letter-spacing:-0.01em}
 .qbar{display:block;height:5px;border-radius:3px;background:var(--empty);overflow:hidden}.qbar span{display:block;height:100%;background:var(--amber)}
 #q-wait{list-style:none;margin:0;padding:0;height:900px;flex:0 0 auto;display:flex;flex-direction:column;gap:12px}
 .empty{font-size:13.5px;color:var(--muted);padding:12px 2px;line-height:1.5}
+.job[hidden]{display:none}
+.qfind{display:flex;flex-direction:column;gap:5px}
+.qfind input{width:100%;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:500 14px Inter,system-ui,sans-serif}
+.qfind input::placeholder{color:var(--muted)}
+.qfind input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.qfind .small{font-size:12px;color:var(--muted)}
 
 /* steps */
 .steps{padding:14px 22px 16px;gap:10px}
@@ -313,6 +319,12 @@ li.job.joboff{opacity:.62}
   <div class="cols">
     <section class="panel col-q" aria-labelledby="q-h">
       <div class="ph"><h2 id="q-h">Queue</h2><span class="aside" id="q-count"></span></div>
+      <div class="qfind" role="search">
+        <label class="sr" for="q-find">Search the queue</label>
+        <input id="q-find" type="search" placeholder="Search the queue" autocomplete="off" spellcheck="false" aria-describedby="q-find-how">
+        <span id="q-find-how" class="small">Spaces separate words: a box shows if it has any of them. * stands for any letters, so med* finds MedGemma2.</span>
+      </div>
+      <p id="q-none" class="empty" hidden aria-live="polite"></p>
       <div id="q-run" aria-live="polite"></div>
       <ol id="q-wait" class="scroller" aria-label="Waiting jobs" tabindex="0"></ol>
     </section>
@@ -395,6 +407,54 @@ function put(id, html) {
   el.scrollTop = top;
   last[id] = html;
   if (keep) { const b = el.querySelector(`[data-key="${CSS.escape(keep)}"]`); if (b && !b.disabled) b.focus(); }
+}
+
+// ---------- Queue search ----------
+// Each space-separated word is matched on its own, anywhere in a box's visible text, ignoring case; a box shows if
+// it has any of them, so two words in different boxes bring up both. * stands for any run of letters within a word.
+function queueMatcher(q) {
+  const words = q.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return null;
+  const parts = words.map((w) => w.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("\\S*"));
+  return new RegExp(parts.join("|"), "i");
+}
+// What a box shows: its text, with each menu as the option it's set to (not every option in it).
+function boxText(el) {
+  let t = "";
+  (function walk(n) {
+    for (const c of n.childNodes) {
+      if (c.nodeType === 3) t += c.nodeValue;
+      else if (c.nodeType === 1 && !c.hidden) {
+        if (c.tagName === "SELECT") t += " " + ((c.options[c.selectedIndex] || {}).text || "") + " ";
+        else if (c.tagName !== "BUTTON" && c.tagName.toLowerCase() !== "svg") { t += " "; walk(c); t += " "; }
+      }
+    }
+  })(el);
+  return t.replace(/\s+/g, " ");
+}
+let qfSig = null;
+function filterQueue() {
+  const q = $("q-find").value, re = queueMatcher(q);
+  const sig = q + "\u0000" + last["q-run"] + "\u0000" + last["q-wait"];
+  const running = S && S.running ? 1 : 0, waiting = S ? (S.waiting || []).length : 0;
+  if (sig === qfSig) return;
+  qfSig = sig;
+  const boxes = [...$("q-run").querySelectorAll(".job"), ...$("q-wait").querySelectorAll("li.job")];
+  let shown = 0;
+  for (const b of boxes) {
+    const hit = !re || re.test(boxText(b));
+    b.hidden = !hit;
+    if (hit) shown++;
+  }
+  const all = `${running ? "1 running" : "nothing running"} · ${waiting} waiting`;
+  $("q-count").textContent = re ? `${shown} of ${boxes.length} match` : all;
+  const none = $("q-none");
+  none.hidden = !(re && !shown && boxes.length);
+  none.textContent = none.hidden ? "" : `No box in the queue has ${queueWords(q)}.`;
+}
+function queueWords(q) {
+  const w = q.trim().split(/\s+/).map((x) => `“${x}”`);
+  return w.length < 2 ? w.join("") : w.slice(0, -1).join(", ") + " or " + w[w.length - 1];
 }
 
 let toastTimer = null;
@@ -832,9 +892,9 @@ function render() {
   if (!S) { put("hdr", `<div><h1>Snoaper Model Wars Pipeline</h1><p class="hsub">${online ? "Loading…" : "Can't reach the pipeline. Is mw dashboard running?"}</p></div>`); return; }
   put("hdr", header());
   put("ms", milestones());
-  put("q-count", `${S.running ? "1 running" : "nothing running"} · ${(S.waiting || []).length} waiting`);
   put("q-run", runningCard());
   put("q-wait", waitingList());
+  filterQueue();
   put("steps", steps());
   put("arena", arena());
   put("folder", folder());
@@ -1433,6 +1493,14 @@ document.addEventListener("keydown", (ev) => {
   if ($("settings").open) return;   // the Settings dialog closes itself on Esc
   if (confirmStop) { confirmStop = false; render(); return; }   // Esc cancels an emergency stop that's being asked
   if (focused()) setFocus(false);
+});
+$("q-find").addEventListener("input", () => { $("q-wait").scrollTop = 0; filterQueue(); });
+$("q-find").addEventListener("keydown", (ev) => {   // Esc empties the search first; with it empty, Esc works as anywhere else
+  if (ev.key !== "Escape" || !ev.target.value) return;
+  ev.preventDefault(); ev.stopPropagation();
+  ev.target.value = "";
+  $("q-wait").scrollTop = 0;
+  filterQueue();
 });
 setInterval(render, 1000);
 poll();

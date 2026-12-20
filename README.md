@@ -251,6 +251,10 @@ python3 tests/void_run_test.py
 ```
 
 ```bash
+python3 tests/queue_search_test.py
+```
+
+```bash
 /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/worker_test.mjs
 ```
 
