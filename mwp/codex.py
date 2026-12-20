@@ -135,7 +135,7 @@ def keep_refreshed_sign_in(run_dir):
 
 
 def run(run_dir, prompt_text, timeout_s, events_path, final_path, stderr_path, idle_s=None, activity=None,
-        extra_env=None):
+        extra_env=None, stop_reason=None):
     """Run one Codex turn in the sandbox. Returns timing and the final usage event.
 
     The clock starts just before the prompt is handed to Codex and stops when Codex reports the turn finished
@@ -143,6 +143,7 @@ def run(run_dir, prompt_text, timeout_s, events_path, final_path, stderr_path, i
 
     It's stopped when nothing has happened for idle_s seconds: no Codex event and, through activity() (the
     engine proxy's last streamed byte), no tokens from the engine. timeout_s, if set, is a limit on the total time.
+    stop_reason(), if given, names a reason to stop now (a runaway reply), or returns None.
     """
     run_dir = Path(os.path.realpath(run_dir))
     argv = sandbox.wrap(run_dir, [str(config.CODEX_BIN), "exec", "--ephemeral", "--skip-git-repo-check",
@@ -173,6 +174,10 @@ def run(run_dir, prompt_text, timeout_s, events_path, final_path, stderr_path, i
                 if idle_s and idle_for() >= idle_s:
                     result["stopped_for"] = "no activity"
                     result["idle_seconds"] = round(idle_for())
+                    break
+                why = stop_reason() if stop_reason else None
+                if why:
+                    result["stopped_for"] = why
                     break
                 time.sleep(1)
             if p.poll() is None and result["stopped_for"]:

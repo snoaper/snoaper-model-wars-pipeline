@@ -8,7 +8,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import claude_code, codex, config, listing, live, package, pricing, sandbox, telemetry
+from . import blender, claude_code, codex, config, listing, live, package, pricing, sandbox, telemetry
 from .egress import EgressGate
 from .engines import EngineError, route
 from .proxy import EngineProxy
@@ -117,6 +117,17 @@ DELIVERY = ("Deliver the finished work so it can be put online as it is: a self-
             "it linked by relative paths. No build step, no external requests, no paid services.")
 
 
+def run_limit_min(timeout_min):
+    """The run's total time limit: the standard limit, or the job's own when that's shorter."""
+    return min(timeout_min, config.RUN_TIME_LIMIT_MIN) if timeout_min else config.RUN_TIME_LIMIT_MIN
+
+
+def limit_label(minutes):
+    if minutes % 60 == 0:
+        return f"{minutes // 60:g}-hour"
+    return f"{minutes:g}-minute"
+
+
 def compose_prompt(task, workspace, isolation_block=True, inputs=()):
     """The text Codex is sent: the task as people see it, then the pipeline's own instructions (the isolation
     rules, where to work and how to deliver), which every model gets word for word and nobody needs to see."""
@@ -124,7 +135,9 @@ def compose_prompt(task, workspace, isolation_block=True, inputs=()):
     middle = f"{block}\n\n" if block else ""
     staged = (f"The supplied starter files are already in your workspace: {', '.join(inputs)}. Build on them there.\n\n"
               if inputs else "")
-    return (f"{task}\n\n{middle}Your assigned workspace is: {workspace}\n\n{staged}{DELIVERY}\n\n"
+    tools = blender.note(task)
+    tools = f"{tools}\n\n" if tools else ""
+    return (f"{task}\n\n{middle}Your assigned workspace is: {workspace}\n\n{staged}{tools}{DELIVERY}\n\n"
             "Begin now. When finished, report the paths of all files you created.\n")
 
 
@@ -172,6 +185,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
     """Run one job. job and quiet (the machine-quiet check) are recorded when the worker runs it; on_start(run_id,
     run_dir, bundle) lets the worker note where the run lives, so an interrupted run can be cleaned up."""
     config.ensure_dirs()
+    timeout_min = run_limit_min(timeout_min)
     pre = preflight(model_id, effort, engine, log=log, context=context)
     eng, model_id, routing, model, efforts = pre["engine"], pre["model_id"], pre["routing"], pre["model"], pre["efforts"]
     hosted = bool(pre.get("hosted"))
@@ -254,7 +268,8 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             counter = claude_code.Counter() if eng.NAME == "claude" else NoCounts(proxy)
         else:
             proxy = EngineProxy(eng.API, config.PROXY_PORT, model_id, bundle / "requests.jsonl",
-                                bundle / "first-request.json").start()
+                                bundle / "first-request.json",
+                                max_reply_tokens=placement.get("context_length") or model.get("context_length")).start()
             gate_host = None
         try:
             live.step("sandbox")
@@ -273,7 +288,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             live.watch(counter or proxy, eng.NAME, model.get("storage_gb"),
                        None if eng.NAME == "claude"   # Claude Code gives Anthropic's price when the run ends
                        else lambda usage: pricing.cost(model.get("base_model"), model_id, usage, hosted=hosted))
-            limit_s = timeout_min * 60 if timeout_min else None
+            limit_s = timeout_min * 60
             if eng.NAME == "claude":
                 result = claude_code.run(run_dir, prompt_text, model_id, effort, config.PROXY_PORT, limit_s,
                                          bundle / "events.jsonl", run_dir / "final-message.txt",
@@ -289,7 +304,8 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                 result = codex.run(run_dir, prompt_text, limit_s, bundle / "events.jsonl",
                                    run_dir / "final-message.txt", bundle / "codex-stderr.log",
                                    idle_s=config.IDLE_STOP_MIN * 60, activity=lambda: proxy.last_activity,
-                                   extra_env=gate_env)
+                                   extra_env=gate_env,
+                                   stop_reason=lambda: "runaway reply" if getattr(proxy, "runaway", None) else None)
         finally:
             live.stop_watching()
             proxy.stop()
@@ -340,10 +356,16 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                                                     "reasoning_output_tokens")}
                 tokens, record["token_cross_check"] = cross_check(tokens, cross, bool(result["turn_completed"]))
 
-        if result["timed_out"] and result["stopped_for"] == "no activity":
+        if result["stopped_for"] == "runaway reply":
+            ra = proxy.runaway
+            status, detail = "failed", (f"one reply ran past the model's whole {ra['limit']:,}-token context window "
+                                        f"(cut off at {ra['tokens']:,} tokens), so it could no longer see the start of "
+                                        "its own instructions; the run was stopped there")
+            record["runaway_reply"] = ra
+        elif result["timed_out"] and result["stopped_for"] == "no activity":
             status, detail = "stalled", f"stopped after {config.IDLE_STOP_MIN:g} minutes with no activity"
         elif result["timed_out"]:
-            status, detail = "timeout", f"stopped at its {timeout_min}-minute limit"
+            status, detail = "timeout", f"stopped at its {limit_label(timeout_min)} limit"
         elif result["turn_completed"] and result["exit_code"] == 0:
             status, detail = "complete", None
         elif eng.NAME == "claude":
@@ -401,7 +423,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                        "elapsed_seconds": result["elapsed_seconds"],
                        "boundary": "prompt handed to Codex -> Codex reports the turn finished",
                        "setup_seconds": setup_s, "model_load_seconds": placement["load_seconds"],
-                       "time_limit_seconds": timeout_min * 60 if timeout_min else None,
+                       "time_limit_seconds": timeout_min * 60,
                        "idle_stop_seconds": config.IDLE_STOP_MIN * 60,
                        "timed_out": result["timed_out"], "stopped_for": result["stopped_for"]},
             "tokens": tokens,

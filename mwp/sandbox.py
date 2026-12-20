@@ -1,7 +1,7 @@
 """The run's isolation boundary: a macOS Seatbelt profile applied with sandbox-exec.
 
-Everything is denied unless allowed below. A run may read the operating system, the Codex CLI and its own
-run folder; it may write only inside its run folder; and its only network access is the local proxy to the
+Everything is denied unless allowed below. A run may read the operating system, the Codex CLI, Blender (when the
+pipeline has installed it) and its own run folder; it may write only inside its run folder; and its only network access is the local proxy to the
 engine (plus a few localhost ports for serving its own build). It cannot read the user's home folder, other
 runs, the pipeline's own files, or reach the internet.
 """
@@ -10,7 +10,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
-from . import config
+from . import blender, config
 
 SYSTEM_READ_ROOTS = [
     "/System",
@@ -48,12 +48,15 @@ def _q(p):
 
 
 def profile(run_dir, harness=()):
-    """harness: more programs the run may read and run, besides Codex (Claude Code, for a Claude run)."""
+    """harness: more programs the run may read and run, besides Codex (Claude Code, for a Claude run). Blender, when
+    installed, is added too, with its run guard (read only)."""
     run_dir = os.path.realpath(run_dir)
     codex = os.path.realpath(config.CODEX_APP)
-    extra = [os.path.realpath(h) for h in harness]
-    reads = "\n".join(f"  (subpath {_q(p)})" for p in SYSTEM_READ_ROOTS + extra)
-    ancestors = "\n".join(f"  (path-ancestors {_q(p)})" for p in SYSTEM_READ_ROOTS + extra)
+    blender_apps, blender_reads = blender.read_roots()
+    extra = [os.path.realpath(h) for h in list(harness) + blender_apps]
+    read_only = [os.path.realpath(p) for p in blender_reads]
+    reads = "\n".join(f"  (subpath {_q(p)})" for p in SYSTEM_READ_ROOTS + extra + read_only)
+    ancestors = "\n".join(f"  (path-ancestors {_q(p)})" for p in SYSTEM_READ_ROOTS + extra + read_only)
     maps = "".join(f"\n  (subpath {_q(p)})" for p in extra)
     mach = "\n".join(f'  (global-name "{n}")' for n in MACH_SERVICES)
     dev_ports = "\n".join(f'  (remote ip "localhost:{p}")' for p in config.DEV_PORTS)
@@ -125,14 +128,20 @@ def write_profile(run_dir, harness=()):
     return path
 
 
+def _tools_path(run_dir):
+    """The run's PATH after the system folders: Codex's tools, then the run's own tools (blender)."""
+    extra = blender.tools_path(run_dir)
+    return f"{config.CODEX_TOOLS_PATH}:{extra}" if extra else f"{config.CODEX_TOOLS_PATH}"
+
+
 def sandbox_env(run_dir):
     run_dir = Path(os.path.realpath(run_dir))
-    return {
+    env = {
         "HOME": str(run_dir / "home"),
         "CODEX_HOME": str(run_dir / "codex-home"),
         "TMPDIR": str(run_dir / "tmp") + "/",
         # Command Line Tools first: the /usr/bin shims (xcrun) write a cache to the shared user temp folder, which stays blocked.
-        "PATH": f"/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:{config.CODEX_TOOLS_PATH}",
+        "PATH": f"/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:{_tools_path(run_dir)}",
         "LANG": "en_US.UTF-8",
         "TERM": "xterm-256color",
         "USER": "mwp",
@@ -142,15 +151,19 @@ def sandbox_env(run_dir):
         # zsh writes here-document temp files to /tmp by default, which is blocked.
         "TMPPREFIX": str(run_dir / "tmp" / "zsh"),
     }
+    env.update(blender.env())   # every Blender in the run loads the guard that keeps its renders on the CPU
+    return env
 
 
 def prepare_home(run_dir):
-    """Shell start-up files for the run's empty home folder. Codex runs commands in a login shell, and macOS's
-    /etc/zprofile resets PATH to the /usr/bin shims; this puts the Command Line Tools back in front."""
+    """Shell start-up files for the run's empty home folder, and the run's own tools (the blender command). Codex runs
+    commands in a login shell, and macOS's /etc/zprofile resets PATH to the /usr/bin shims; this puts the Command Line
+    Tools back in front."""
     home = Path(os.path.realpath(run_dir)) / "home"
     home.mkdir(parents=True, exist_ok=True)
+    blender.write_command(run_dir)
     (home / ".zprofile").write_text(
-        f'export PATH="/Library/Developer/CommandLineTools/usr/bin:$PATH:{config.CODEX_TOOLS_PATH}"\n')
+        f'export PATH="/Library/Developer/CommandLineTools/usr/bin:$PATH:{_tools_path(run_dir)}"\n')
     (home / ".zshenv").write_text(f'export TMPPREFIX="{Path(os.path.realpath(run_dir)) / "tmp" / "zsh"}"\n')
 
 

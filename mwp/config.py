@@ -148,9 +148,11 @@ DEV_PORTS = [3000, 4173, 5000, 5173, 8000, 8080, 8888]
 
 # A run starts only if free memory covers the model plus this much working room.
 MEMORY_HEADROOM_GB = float(os.environ.get("MWP_MEMORY_HEADROOM_GB", "6"))
-# A run has no limit on its total time (decided 19 December 2026). It's stopped only when nothing has happened for
-# IDLE_STOP_MIN minutes: no tokens streamed from the engine and no Codex events (commands, file edits, messages).
-# --timeout still sets a total limit for one job if wanted; 0 means none.
+# Every run is stopped after RUN_TIME_LIMIT_MIN minutes in all (from 20 December 2026; before that runs had no total
+# limit, and one reply ran on for six hours), or sooner when nothing has happened for IDLE_STOP_MIN minutes: no tokens
+# streamed from the engine and no Codex events (commands, file edits, messages). A job's own --timeout can only make the
+# limit shorter; 0 means the standard limit.
+RUN_TIME_LIMIT_MIN = int(os.environ.get("MWP_RUN_TIME_LIMIT_MIN", "180"))
 DEFAULT_TIMEOUT_MIN = 0
 IDLE_STOP_MIN = float(os.environ.get("MWP_IDLE_STOP_MIN", "20"))
 

@@ -27,7 +27,7 @@ job in the queue (one model, one prompt, one effort level), it:
 7. **Uploads** the build and its record to snoaper.uk, reads everything back to check it, and only then deletes the
    local copy. This is plain code: there's no AI in it and no approval step.
 
-A run that fails, or stalls for 20 minutes with no activity, is never published. It's recorded with the reason, and
+A run that fails, stalls for 20 minutes with no activity, or reaches its 3-hour limit, is never published. It's recorded with the reason, and
 the pipeline moves on to the next job. A live dashboard, in its own Mac app, shows the queue and the running job.
 
 There are diagrams of all this in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -68,6 +68,9 @@ Speed and timing vary with hardware. The tokens and the build should be close to
 - [Codex CLI](https://github.com/openai/codex).
 - [exo](https://github.com/exo-explore/exo), [Ollama](https://ollama.com), or both.
 - For the dashboard app and the screenshot tool: the Xcode Command Line Tools (Swift).
+- Optional, for the rounds that ask for it: [Blender](https://www.blender.org/download/) for Apple silicon, copied from its
+  disk image to `data/engines/blender/<version>/Blender.app`. Runs then have a `blender` command (see
+  [USAGE.md](docs/USAGE.md#blender-in-a-run)).
 
 ## Quick start
 
@@ -181,6 +184,7 @@ Settings are saved in `data/settings.json`, which stays on your Mac.
 | `mwp/` | the pipeline: runs, queue, worker, checks, pricing, upload, settings and the dashboard server |
 | `mwp/engines/` | exo and Ollama |
 | `mwp/web/` | the dashboard page |
+| `mwp/blender_guard/` | the start-up script every Blender in a run loads, so its renders use Cycles on the CPU (runs have no GPU) |
 | `app/` | the Mac app around the dashboard, the screenshot tool for game cards and the check tool for round checks (Swift) |
 | `mwp/checks/` | automatic checks for a round whose prompt names functions to test, run in the build's page. No round has any now: the old engineering checks are kept in `tests/check_pages/checks/` (see [USAGE.md](docs/USAGE.md#uploading-to-snoaperuk)) |
 | `prompts/site/` | each Model Wars round's prompt, copied from snoaper.uk by `./mw prompts sync`, with its starter files in `inputs/` |
@@ -231,6 +235,14 @@ python3 tests/stop_and_start_test.py
 
 ```bash
 python3 tests/frontier_run_test.py
+```
+
+```bash
+python3 tests/usage_test.py
+```
+
+```bash
+python3 tests/run_limits_test.py
 ```
 
 ```bash

@@ -107,7 +107,9 @@ A round can come with starter files, such as a starter page or the Three.js libr
 ./mw queue add --model qwen4:35b-a3b --prompt prompts/site/one-prompt-youtube-games.md --effort high
 ```
 
-A run has no time limit. It's stopped only after 20 minutes with no activity at all (no tokens from the engine, no commands, no file edits) and recorded as "stalled". `--timeout N` sets a total limit for one job if you want one.
+Every run stops after 3 hours in all and is recorded as "timeout". It stops sooner after 20 minutes with no activity at all (no tokens from the engine, no commands, no file edits), recorded as "stalled". `--timeout N` gives one job a shorter limit; it can't make it longer.
+
+A reply that grows past the run's context window is cut off there, and the run is stopped and recorded as failed. By then the model can no longer see the start of its own instructions, and Ollama would otherwise drop the oldest part and keep generating: on 20 December one reply ran for six hours that way, to 400,000 tokens, with nothing written. That's why both limits exist.
 
 Only complete runs are sent to snoaper.uk. A stalled, timed-out or failed run gets one try: its job is marked failed with the reason (for example "stalled: stopped after 20 minutes with no activity; nothing was sent"), you get a notification, and it isn't queued again by itself. `./mw retry <job>` puts it back in the queue.
 
@@ -269,7 +271,11 @@ Run figures come from `data/live.json`, which the run writes as it goes; lifetim
 
 ## What the sandbox allows
 
-- **Reads:** macOS system files, the Command Line Tools (python3, git), the Codex CLI, and the run's own folder.
+- **Reads:** macOS system files, the Command Line Tools (python3, git), the Codex CLI, Blender and its run guard (when Blender is installed), and the run's own folder.
 - **Writes:** the run's own folder only.
 - **Network:** the engine proxy on port 52416, and a few localhost ports (3000, 4173, 5000, 5173, 8000, 8080, 8888) so a model can serve its own build.
-- **Everything else is denied:** your home folder, other runs, this project, the internet, exo, both Ollama servers, and anything on this Mac's network address.
+- **Everything else is denied:** your home folder, other runs, this project, the internet, exo, both Ollama servers, and anything on this Mac's network address. So are the window server, LaunchServices and the GPU: a run can't open windows or start apps outside the sandbox.
+
+### Blender in a run
+
+When Blender is installed in `data/engines/blender/<version>/Blender.app` (the newest version there is used), every run has a `blender` command, and a round whose task names Blender is told so in the pipeline's instructions. The sandbox gives runs no GPU, and Blender aborts when its GPU renderers are refused one. So every Blender in a run loads `mwp/blender_guard/startup/mwp_run_guard.py`, through `BLENDER_SYSTEM_SCRIPTS`. Just before each render, it switches Eevee, Workbench and Cycles on the GPU to Cycles on the CPU, puts the compositor on the CPU, and leaves out Freestyle and Grease Pencil. It also makes `gpu.init()` raise a plain error. Each change is printed in Blender's output. `tests/run_limits_test.py` starts Blender inside the sandbox and checks the guard loads.

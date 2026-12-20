@@ -41,8 +41,13 @@ def _usage_from_stream(raw):
 
 
 class EngineProxy:
-    def __init__(self, upstream, port, model_id, log_path, first_body_path):
+    def __init__(self, upstream, port, model_id, log_path, first_body_path, max_reply_tokens=None):
+        """max_reply_tokens: the run's context window. A reply that grows past it can no longer see the start of its
+        own instructions (Ollama drops the oldest part and keeps going, so it can run for ever): it's cut off there,
+        and runaway says so, for the runner to stop the run."""
         self.upstream = upstream.rstrip("/")
+        self.max_reply_tokens = max_reply_tokens
+        self.runaway = None
         self.port = port
         self.model_id = model_id
         self.log_path = log_path
@@ -144,10 +149,19 @@ class EngineProxy:
                             rec["deltas"] += n
                             rec.setdefault("t_first_delta", now)
                             rec["t_last_delta"] = now
+                        if proxy.max_reply_tokens and rec["deltas"] > proxy.max_reply_tokens:
+                            rec["cut_off"] = (f"the reply passed the run's {proxy.max_reply_tokens:,}-token context "
+                                              "window")
+                            proxy.runaway = {"tokens": rec["deltas"], "limit": proxy.max_reply_tokens, "at": now}
+                            break
                         self.wfile.write(b"%x\r\n%s\r\n" % (len(c), c))
                         self.wfile.flush()
-                    self.wfile.write(b"0\r\n\r\n")
-                    self.wfile.flush()
+                    if rec.get("cut_off"):
+                        up.close()                 # the engine stops generating when its client goes
+                        self.close_connection = True
+                    else:
+                        self.wfile.write(b"0\r\n\r\n")
+                        self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError):
                     rec["client_disconnected"] = True
                 raw = b"".join(chunks)
