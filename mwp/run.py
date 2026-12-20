@@ -510,8 +510,16 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             record["purge"] = purge(run_dir, eng)
             package.write_json(bundle / "run.json", record)
         else:
+            # The sandbox stays for inspection, but the model is unloaded all the same: left loaded, it would hold
+            # its memory (16 GB for Qwen3.8 on 20 December) and keep the next rounds waiting for memory.
             record["purge"] = {"done": False, "reason": "validation failed; the sandbox is kept for inspection",
                                "sandbox": str(run_dir)}
+            try:
+                record["purge"]["unload"] = eng.unload_all()
+                record["purge"]["model_unloaded"] = True
+            except Exception as e:
+                record["purge"]["model_unloaded"] = False
+                record["purge"]["unload_error"] = str(e)
             package.write_json(bundle / "run.json", record)
         if not ran or prompt_kind == "test":
             # Nothing ran, or it was a pipeline test: there's nothing to upload, so keep it out of the outbox.

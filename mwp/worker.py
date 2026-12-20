@@ -214,6 +214,24 @@ def voids_in_a_row(job_id):
     return n
 
 
+def free_leftovers(log=stamp):
+    """Between runs, no model should be loaded in the pipeline's engines. One that is (a run that ended without
+    unloading it) holds memory the next round needs: unload it. Your own Ollama app isn't touched. Returns the
+    engines that had one."""
+    freed = []
+    for name, eng in ENGINES.items():
+        try:
+            if not eng.is_up() or (name == "ollama" and not eng.started_by_mw()):
+                continue
+            has = bool(eng.loaded()) if name == "ollama" else bool(eng.state("instances") or eng.model_processes())
+            if has:
+                eng.unload_all()
+                freed.append(name)
+        except Exception as e:
+            log(f"couldn't unload {name}: {e}")
+    return freed
+
+
 def run_one(job, q, log=stamp):
     """Run one job and record the outcome on it."""
     attempt = queue.start(job["id"], os.getpid())
@@ -496,6 +514,10 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                     queue.wait(j["id"], f"memory: {pre['free_gb']} GB free, needs {pre['need_gb']} GB")
                 if pick is None:
                     if not [j for j in queue.ready() if not switched_off(j)]:
+                        continue
+                    freed = free_leftovers(log)
+                    if freed:   # a model left loaded from an earlier run was holding the memory: look again now
+                        log(f"unloaded a model left loaded in {', '.join(freed)}; looking again now")
                         continue
                     if waited_too_long():
                         summary["stopped_because"] = "not enough free memory for any queued job"

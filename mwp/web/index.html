@@ -285,6 +285,12 @@ dialog.sdlg::backdrop{background:rgba(8,12,20,.55)}
 .mfilt button{font:inherit;font-size:13px;font-weight:600;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--text);cursor:pointer;min-height:32px}
 .mfilt button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
 .mfilt button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mtools{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px 16px}
+.mtools .qfind{flex:1 1 300px}
+.msort{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;min-height:44px}
+.msort select{min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:500 14px Inter,system-ui,sans-serif}
+.msort select:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.mrow[hidden]{display:none}
 input[role=switch]{appearance:none;-webkit-appearance:none;width:44px;height:26px;margin:0;flex:none;position:relative;border-radius:13px;border:1px solid var(--border);background:var(--chip);cursor:pointer;transition:background .15s}
 input[role=switch]::after{content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:left .15s}
 input[role=switch]:checked{background:var(--accent);border-color:var(--accent)}
@@ -931,8 +937,7 @@ async function openModels() {
   const d = $("models");
   d.innerHTML = modelsForm();
   d.showModal();
-  const first = d.querySelector("input[role=switch]");
-  if (first) first.focus();
+  $("m-find").focus();   // ready to type a search
 }
 
 const MOD_STATUS = {waiting: "Waiting", skipped: "Skipped", failed: "Failed", testing: "Testing"};
@@ -940,6 +945,27 @@ const MOD_STATUS = {waiting: "Waiting", skipped: "Skipped", failed: "Failed", te
 const MOD_KINDS = {LLM: ["c-blue", "writes text and code"], Video: ["c-red", "makes video"], Audio: ["c-amber", "makes speech or sound"],
   Image: ["c-green", "makes pictures"], Decision: ["c-grey", "scores and picks answers"], Embedding: ["c-grey", "turns text into numbers for search"]};
 let MODF = "all";
+// Sort by: release date (newest first by default), size, effort or name. A model with no value for the sort goes last.
+const MOD_SORTS = {newest: "Release date, newest first", oldest: "Release date, oldest first", big: "Size, largest first",
+  small: "Size, smallest first", effort_hi: "Effort, highest first", effort_lo: "Effort, lowest first", name: "Name, A to Z"};
+const EFFORT_NAMES = {none: "No reasoning", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high"};
+const EFFORT_RANK = {none: 0, minimal: 1, low: 2, medium: 3, high: 4, xhigh: 5};
+let MODSORT = "newest";
+try { const v = localStorage.getItem("mw-msort"); if (v && v in MOD_SORTS) MODSORT = v; } catch (e) {}
+function sortModels(rows, how) {
+  if (!(how in MOD_SORTS)) how = "newest";
+  const val = {newest: (m) => m.released || null, oldest: (m) => m.released || null, big: (m) => m.size_gb ?? null,
+    small: (m) => m.size_gb ?? null, effort_hi: (m) => m.effort in EFFORT_RANK ? EFFORT_RANK[m.effort] : null,
+    effort_lo: (m) => m.effort in EFFORT_RANK ? EFFORT_RANK[m.effort] : null, name: (m) => (m.name || m.key || "").toLowerCase()}[how];
+  const down = how === "newest" || how === "big" || how === "effort_hi";
+  const cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  return rows.slice().sort(([a], [b]) => {
+    const x = val(a), y = val(b);
+    if (x === null || y === null) { if (x !== y) return x === null ? 1 : -1; }   // no value: last, either way
+    else { const c = down ? cmp(y, x) : cmp(x, y); if (c) return c; }
+    return cmp(b.released || "", a.released || "") || cmp((a.name || "").toLowerCase(), (b.name || "").toLowerCase());
+  });
+}
 const listJoin = (a) => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
 
 function modelRow(m, i) {
@@ -954,7 +980,10 @@ function modelRow(m, i) {
   }
   const rounds = [m.running ? m.running + " running" : "", m.waiting ? m.waiting + " waiting" : "",
     m.done ? m.done + " done" : "", m.failed ? m.failed + " failed" : ""].filter(Boolean).join(" · ") || "no rounds yet";
-  const meta = [m.released ? "Out " + ago(m.released) : "", what, ENGINE[m.engine] || m.engine || "", m.found ? "found by discovery" : "queued by hand"].filter(Boolean).join(" · ");
+  const tooBig = m.status === "skipped" && /too big/.test(m.detail || "");   // its size is in the reason already
+  const size = m.size_gb != null && !tooBig ? `${Number(m.size_gb).toFixed(1)} GB` : "";
+  const effort = m.effort ? (EFFORT_NAMES[m.effort] || m.effort) + " effort" : "";
+  const meta = [m.released ? "Out " + ago(m.released) : "", what, ENGINE[m.engine] || m.engine || "", size, effort, m.found ? "found by discovery" : "queued by hand"].filter(Boolean).join(" · ");
   const st = MOD_STATUS[m.status] ? `${MOD_STATUS[m.status]}: ${m.detail || ""}` : "";
   return `<li class="mrow${m.on ? "" : " isoff"}">
     <label class="mtoggle" for="${id}"><input id="${id}" type="checkbox" role="switch" data-mkey="${esc(m.key)}" data-mname="${esc(m.name)}" ${m.on ? "checked" : ""} aria-describedby="${id}-d">${badge}<span class="mname">${esc(m.name)}</span><span class="mstate" aria-hidden="true">${m.on ? "On" : "Off"}</span></label>
@@ -963,8 +992,22 @@ function modelRow(m, i) {
 }
 
 function modelsList() {
-  const shown = MODS.models.map((m, i) => [m, i]).filter(([m]) => MODF === "all" || (m.kind || {type: "LLM"}).type === MODF);
+  const shown = sortModels(MODS.models.map((m, i) => [m, i]).filter(([m]) => MODF === "all" || (m.kind || {type: "LLM"}).type === MODF), MODSORT);
   return shown.length ? shown.map(([m, i]) => modelRow(m, i)).join("") : `<li class="empty">No models yet. Model discovery adds new ones each morning.</li>`;
+}
+// Draw the list, then hide the models the search doesn't match (the Queue search's rules: each word on its own,
+// anywhere in a model's box, * for any letters within a word).
+function drawModels() {
+  $("mlist").innerHTML = modelsList();
+  filterModels();
+}
+function filterModels() {
+  const i = $("m-find"), re = queueMatcher(i ? i.value : ""), rows = [...document.querySelectorAll("#mlist > li.mrow")];
+  let n = 0;
+  for (const li of rows) { li.hidden = !!re && !re.test(boxText(li)); if (!li.hidden) n++; }
+  const none = $("m-none"), c = $("m-count");
+  if (none) none.hidden = !(re && rows.length && !n);
+  if (c) c.textContent = re ? `${n} of ${rows.length} match` : "";
 }
 
 function modelsFilter() {
@@ -977,10 +1020,17 @@ function modelsFilter() {
 
 function modelsForm() {
   return `<div class="mform">
-    <div class="shead"><div><h2 id="mod-h">Models</h2><p class="small">Every model released in the last six months, plus any queued by hand, newest release first. Model discovery adds new ones by itself. Each has a type: an <b>LLM</b> writes text and code, so it can do rounds; <b>Audio</b>, <b>Image</b> and <b>Video</b> models make sound, pictures or video, <b>Decision</b> models score answers and <b>Embedding</b> models turn text into numbers, so those can't. Switch an LLM off and it's no longer worked on: its rounds are removed from the queue, nothing new is queued for it, and discovery leaves it alone. A round already running finishes, and its finished runs stay in History. Switch it back on and its rounds return to the queue.</p></div>
+    <div class="shead"><div><h2 id="mod-h">Models</h2><p class="small">Every model released in the last six months, plus any queued by hand, newest release first unless you sort them another way. Model discovery adds new ones by itself. Each has a type: an <b>LLM</b> writes text and code, so it can do rounds; <b>Audio</b>, <b>Image</b> and <b>Video</b> models make sound, pictures or video, <b>Decision</b> models score answers and <b>Embedding</b> models turn text into numbers, so those can't. Switch an LLM off and it's no longer worked on: its rounds are removed from the queue, nothing new is queued for it, and discovery leaves it alone. A round already running finishes, and its finished runs stay in History. Switch it back on and its rounds return to the queue.</p></div>
       <button type="button" class="qb" data-mact="close" aria-label="Close models"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div id="mfilt">${modelsFilter()}</div>
+    <div class="mtools">
+      <div class="qfind" role="search"><label class="sr" for="m-find">Search the models</label>
+        <input id="m-find" type="search" placeholder="Search the models" autocomplete="off" spellcheck="false" aria-describedby="m-find-how">
+        <span class="small" id="m-find-how">Spaces separate words: a model shows if any of them is in its box. * stands for any letters, as in med*. <span id="m-count" role="status"></span></span></div>
+      <label class="msort" for="m-sort">Sort by <select id="m-sort">${Object.entries(MOD_SORTS).map(([v, t]) => `<option value="${v}"${v === MODSORT ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
+    </div>
     <ul class="mlist" id="mlist">${modelsList()}</ul>
+    <p class="small" id="m-none" hidden>No model matches that search.</p>
     <p class="note pubhint" id="mod-said" role="status" aria-live="polite"></p>
     <p class="serr" id="mod-err" role="alert"></p>
   </div>`;
@@ -993,14 +1043,27 @@ $("models").addEventListener("click", (ev) => {
   if (f) {
     MODF = f.dataset.mfilt;
     $("mfilt").innerHTML = modelsFilter();
-    $("mlist").innerHTML = modelsList();
+    drawModels();
     const again = document.querySelector(`#mfilt [data-mfilt="${CSS.escape(MODF)}"]`);
     if (again) again.focus();
   }
 });
 $("models").addEventListener("close", () => { const g = document.querySelector('[data-act="models"]'); if (g) g.focus(); });
+$("models").addEventListener("input", (ev) => { if (ev.target.id === "m-find") filterModels(); });
+$("models").addEventListener("keydown", (ev) => {   // Esc empties the search first; with it empty, Esc closes as usual
+  if (ev.key !== "Escape" || ev.target.id !== "m-find" || !ev.target.value) return;
+  ev.preventDefault(); ev.stopPropagation();
+  ev.target.value = "";
+  filterModels();
+});
 $("models").addEventListener("change", async (ev) => {
   const t = ev.target;
+  if (t.id === "m-sort") {
+    MODSORT = t.value in MOD_SORTS ? t.value : "newest";
+    try { localStorage.setItem("mw-msort", MODSORT); } catch (e) {}
+    drawModels();
+    return;
+  }
   if (!t.matches("input[role=switch]")) return;
   const key = t.dataset.mkey, name = t.dataset.mname, on = t.checked, err = $("mod-err");
   if (err) err.textContent = "";
@@ -1009,7 +1072,7 @@ $("models").addEventListener("change", async (ev) => {
     MODS = await post("/api/models/switch", {key, on});
     const moved = MODS.moved || 0, rs = moved === 1 ? "round" : "rounds";
     $("mfilt").innerHTML = modelsFilter();
-    $("mlist").innerHTML = modelsList();
+    drawModels();
     const again = document.querySelector(`#mlist input[data-mkey="${CSS.escape(key)}"]`);
     if (again) again.focus();
     $("mod-said").textContent = on

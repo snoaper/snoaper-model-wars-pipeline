@@ -35,6 +35,7 @@ def folder_limit_gb():
 EXO_MODELS = Path.home() / ".exo" / "models"
 EFFORTS = {"none": "No reasoning", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High",
            "xhigh": "Extra high"}
+EFFORT_ORDER = {e: i for i, e in enumerate(EFFORTS)}
 CONTEXTS = [32768, 65536, 131072, 262144]
 
 # Build milestones, as in PLAN.md.
@@ -616,7 +617,9 @@ def _json_list(text):
 
 def models_list():
     """The Models list: every model discovery found or a job names, newest release first, each with its switch and
-    its type (discover.kind: LLM, Audio, Image, Video, Decision or Embedding)."""
+    its type (discover.kind: LLM, Audio, Image, Video, Decision or Embedding), its size (the build discovery picked,
+    the copy on this Mac, or for one too big for this Mac the size of its smallest 4-bit build; none for hosted models)
+    and the effort its rounds run at, so the page can sort by them."""
     from . import discover
     switched = models.off()
     names = {}
@@ -625,7 +628,7 @@ def models_list():
         rows[r["key"]] = {"key": r["key"], "model_id": r["model_id"], "engine": r["engine"], "released": r["released"],
                           "size_gb": r["size_gb"], "found": True, "status": r["status"], "detail": r["detail"],
                           "kind": discover.kind(_json_list(r["capabilities"]), r.get("description")),
-                          "waiting": 0, "running": 0, "done": 0, "failed": 0}
+                          "waiting": 0, "running": 0, "done": 0, "failed": 0, "effort": r["effort"], "_efforts": []}
         if r["model_id"]:
             names[r["model_id"]] = r["key"]
     for j in queue.jobs(limit=5000):
@@ -634,9 +637,11 @@ def models_list():
                                   "released": j["released"], "size_gb": None, "found": False, "status": None,
                                   "detail": None, "waiting": 0, "running": 0, "done": 0, "failed": 0,
                                   # queued by hand: it runs in Codex, so it's an LLM; what else it reads isn't known
-                                  "kind": {"type": "LLM", "reads": None, "makes": "text and code", "rounds": True}})
+                                  "kind": {"type": "LLM", "reads": None, "makes": "text and code", "rounds": True},
+                                  "effort": None, "_efforts": []})
         if (j["source"] or "").startswith("discovery test: "):
             continue   # the pipeline's own test task, not a round
+        row.setdefault("_efforts", []).append(j["effort"])
         st = j["status"]
         bucket = "waiting" if st in queue.READY else "running" if st == "running" else "done" if st == "done" else \
             "failed" if st in ("failed", "blocked", "held", "stalled", "stopped") else None
@@ -648,8 +653,18 @@ def models_list():
         if row["model_id"]:
             info = model_info(row["model_id"], row["engine"] or engine_of(row["model_id"], "auto"))
             row["name"] = info["display"]
+            if row["size_gb"] is None and row["engine"] not in HOSTED:
+                row["size_gb"] = info.get("size_gb")
         else:
             row["name"] = row["key"]
+        if row["size_gb"] is None and row["status"] == "skipped" and "too big" in (row["detail"] or ""):
+            m = re.search(r"(\d+(?:\.\d+)?) GB", row["detail"])   # "its smallest 4-bit build is 53.0 GB"
+            row["size_gb"] = float(m.group(1)) if m else None
+        efforts = [e for e in row.pop("_efforts", []) if e]
+        if efforts:   # the effort most of its rounds run at
+            row["effort"] = max(set(efforts), key=lambda e: (efforts.count(e), EFFORT_ORDER.get(e, -1)))
+        if not (row.get("kind") or {}).get("rounds", True):
+            row["effort"] = None
         row["on"] = row["key"] not in switched and (row["model_id"] or "") not in switched
         out.append(row)
     out.sort(key=lambda r: r["name"].lower())
