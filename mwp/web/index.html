@@ -349,6 +349,8 @@ const dur = (s) => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 36
 const hhmm = (t) => { const d = new Date(t * 1000); return pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const ENGINE = {exo: "exo", ollama: "Ollama", chatgpt: "ChatGPT", claude: "Claude", google: "Google"};
 const HOSTED = {chatgpt: "OpenAI's servers", claude: "Anthropic's servers", google: "Google's servers"};
+// Where a run's API-equivalent cost came from: Claude Code works out Anthropic's own list price; the rest is OpenRouter's.
+const priceFrom = (src) => src === "anthropic" ? "Anthropic list price, from Claude Code" : "OpenRouter list price";
 // The site runs are sent to (Settings > Upload > Results page), by its host name.
 const siteHost = () => { try { return new URL(S.upload.site_page).host.replace(/^www\./, ""); } catch (e) { return "your site"; } };
 const ICON = {
@@ -619,17 +621,19 @@ function arena() {
     <div class="prompt"><h3>Prompt</h3><p style="font-size:${size}px">${esc(task)}</p></div>
     <div class="tiles">
       <div class="tile"><span class="k">Elapsed</span><span class="v num">${dur(elapsed)}</span><span class="s num">started ${hhmm(t0)}</span></div>
-      <div class="tile"><span class="k">Tokens</span><span class="v num">${num(tok.total)}</span><span class="s num">${num(tok.output)} written (out)</span><span class="s num">${num(tok.input)} read (in)</span></div>
-      <div class="tile"><span class="k">Output speed</span><span class="v num">${speedMain}</span><span class="s">${ended ? "lowest seen" : "latest request"}</span>
-        ${ended ? "" : `<span class="lo num">Lowest ${sp.lowest ?? "–"} tok/s</span>`}<span class="hi num">Highest ${sp.highest ?? "–"} tok/s</span></div>
-      <div class="tile"><span class="k">API-equivalent cost</span><span class="v num">${a.priced === false ? "Not priced" : usd(a.cost_usd)}</span><span class="s">${a.priced === false ? "OpenRouter doesn't list this model" : a.priced_later ? "OpenRouter list price, found after the run" : "OpenRouter list price"}</span></div>
-      <div class="tile"><span class="k">Memory</span><span class="v num">${memMain}</span>
+      <div class="tile"><span class="k">Tokens</span><span class="v num">${num(tok.total)}</span>${hostedRun && !ended && tok.total == null
+        ? `<span class="s">${eng.name === "claude" ? "Claude Code" : eng.name === "chatgpt" ? "Codex" : "The CLI"} reports them when the run ends</span>`
+        : `<span class="s num">${num(tok.output)} written (out)</span><span class="s num">${num(tok.input)} read (in)</span>`}</div>
+      ${hostedRun ? "" : `<div class="tile"><span class="k">Output speed</span><span class="v num">${speedMain}</span><span class="s">${ended ? "lowest seen" : "latest request"}</span>
+        ${ended ? "" : `<span class="lo num">Lowest ${sp.lowest ?? "–"} tok/s</span>`}<span class="hi num">Highest ${sp.highest ?? "–"} tok/s</span></div>`}
+      <div class="tile"><span class="k">API-equivalent cost</span><span class="v num">${a.priced === false ? "Not priced" : usd(a.cost_usd)}</span><span class="s">${a.priced === false ? (eng.name === "claude" ? "No list price found" : "OpenRouter doesn't list this model") : hostedRun && !ended && a.cost_usd == null ? (eng.name === "claude" ? "Worked out by Claude Code when the run ends" : "Worked out from the tokens when the run ends") : a.priced_later ? priceFrom(a.price_source) + ", found after the run" : priceFrom(a.price_source)}</span></div>
+      ${hostedRun ? "" : `<div class="tile"><span class="k">Memory</span><span class="v num">${memMain}</span>
         <span class="mbar" role="img" aria-label="Model ${gb(mem.model_gb)} and context ${gb(mem.context_gb)}"><span class="m" style="width:${modelPct}%"></span><span class="c" style="width:${ctxPct}%"></span></span>
         <span class="key num"><i style="background:var(--accent)"></i>Model ${gb(mem.model_gb)}</span>
         <span class="key num"><i style="background:var(--ollama)"></i>Context ${gb(mem.context_gb)}</span>
         ${ended ? `<span class="s">highest seen</span>` : `<span class="lo num">Peak ${gb(pk.memory_gb)}</span>`}</div>
       <div class="tile"><span class="k">GPU · CPU</span><span class="v num">${gpuMain}</span><span class="s">${ended ? "highest seen" : "now"}</span>
-        ${ended ? "" : `<span class="lo num">Peak ${pk.gpu_pct ?? "–"}% · ${pk.cpu_pct ?? "–"}%</span>`}</div>
+        ${ended ? "" : `<span class="lo num">Peak ${pk.gpu_pct ?? "–"}% · ${pk.cpu_pct ?? "–"}%</span>`}</div>`}
     </div>`;
 }
 
@@ -694,11 +698,17 @@ function figureLines(f, x) {
   f = f || {};
   const t = f.tokens || {};
   const sp = (v) => (v == null ? null : v + " tok/s");
+  const cost = "API-equivalent cost: " + (f.cost_usd == null ? "not priced (no list price found)" : usd(f.cost_usd) + " at the " + priceFrom(f.price_source));
+  if (x && HOSTED[x.engine]) return [   // run on the provider's servers: speed, memory and GPU aren't this Mac's to measure
+    "Elapsed: " + (f.elapsed_seconds == null ? NR : dur(f.elapsed_seconds) + " (" + f.elapsed_seconds + " s)"),
+    "Tokens (the CLI's own count at the end of the run): " + (t.total == null ? NR : `${num(t.total)} total, ${num(t.input)} read (in), ${num(t.output)} written (out)`),
+    cost,
+  ];
   return [
     "Elapsed: " + (f.elapsed_seconds == null ? NR : dur(f.elapsed_seconds) + " (" + f.elapsed_seconds + " s)"),
     "Tokens: " + (t.total == null ? NR : `${num(t.total)} total, ${num(t.input)} read (in), ${num(t.output)} written (out)`),
     "Output speed: " + (f.speed_lowest == null && f.speed_highest == null ? NR : `lowest ${sp(f.speed_lowest) || NR}, highest ${sp(f.speed_highest) || NR}`),
-    "API-equivalent cost: " + (f.cost_usd == null ? "not priced (no list price found)" : usd(f.cost_usd) + " at OpenRouter list prices"),
+    cost,
     "Memory: " + (f.memory_peak_gb == null ? NR : `peak ${f.memory_peak_gb} GB (model ${f.memory_model_gb ?? "?"} GB, context ${f.memory_context_gb ?? "?"} GB)`),
     "GPU · CPU: " + (f.gpu_peak_pct == null ? NR : `peak ${f.gpu_peak_pct}% GPU, ${f.cpu_peak_pct ?? "?"}% CPU`),
   ];
@@ -742,8 +752,9 @@ function promptFor(x) {
   ].join("\n");
 }
 
-function figuresBox(f) {
+function figuresBox(f, x) {
   f = f || {};
+  const hosted = !!(x && HOSTED[x.engine]);   // speed, memory and GPU aren't measured for a model on its provider's servers
   const t = f.tokens || {};
   const nr = `<span class="nr">Not recorded</span>`;
   const speed = f.speed_lowest == null && f.speed_highest == null ? nr
@@ -754,10 +765,10 @@ function figuresBox(f) {
   return `<div class="hfig">
     <div><span class="k">Elapsed</span>${f.elapsed_seconds == null ? nr : `<span class="v num">${dur(f.elapsed_seconds)}</span>`}</div>
     <div><span class="k">Tokens</span>${t.total == null ? nr : `<span class="v num">${num(t.total)}</span><span class="s num">${num(t.output)} written (out)</span><span class="s num">${num(t.input)} read (in)</span>`}</div>
-    <div><span class="k">Output speed</span>${speed}</div>
-    <div><span class="k">API-equivalent cost</span>${f.cost_usd == null ? `<span class="v">Not priced</span><span class="s">No list price found</span>` : `<span class="v num">${usd(f.cost_usd)}</span><span class="s">OpenRouter list price</span>`}</div>
-    <div><span class="k">Memory</span>${mem}</div>
-    <div><span class="k">GPU · CPU</span>${gpu}</div>
+    ${hosted ? "" : `<div><span class="k">Output speed</span>${speed}</div>`}
+    <div><span class="k">API-equivalent cost</span>${f.cost_usd == null ? `<span class="v">Not priced</span><span class="s">No list price found</span>` : `<span class="v num">${usd(f.cost_usd)}</span><span class="s">${esc(priceFrom(f.price_source))}</span>`}</div>
+    ${hosted ? "" : `<div><span class="k">Memory</span>${mem}</div>
+    <div><span class="k">GPU · CPU</span>${gpu}</div>`}
   </div>`;
 }
 
@@ -777,7 +788,7 @@ function historyList() {
       <div class="jhead"><span class="num mono">${esc(x.when)}${x.job_id ? " · Job #" + x.job_id : ""}</span><span class="chip ${chip}">${esc(x.chip)}</span></div>
       ${head}${figures}
       ${x.note ? `<span class="${x.tone === "red" ? "why" : "note"}">${esc(x.note)}</span>` : ""}
-      ${x.run_id && openFigs.has(x.run_id) ? figuresBox(x.figures) : ""}
+      ${x.run_id && openFigs.has(x.run_id) ? figuresBox(x.figures, x) : ""}
       <div class="hacts">
         ${x.run_id ? `<button class="hbtn" type="button" data-act="figs" data-run="${esc(x.run_id)}" data-key="fg-${esc(x.run_id)}" aria-expanded="${openFigs.has(x.run_id)}">${ICON.chart}${openFigs.has(x.run_id) ? "Hide figures" : "Figures"}</button>` : ""}
         ${x.run_id ? `<button class="hbtn" type="button" data-act="hprompt" data-run="${esc(x.run_id)}" data-key="hp-${esc(x.run_id)}" title="Copy a prompt for Claude Code to ${["red", "amber"].includes(x.tone) ? "investigate" : "analyse"} this run">${ICON.copy}Prompt</button>` : ""}

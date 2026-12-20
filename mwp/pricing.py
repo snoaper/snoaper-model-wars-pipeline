@@ -123,4 +123,23 @@ def cost(base_model, model_id, usage, hosted=False):
                            if hosted else "Local inference; no money was spent.")),
         "price_source_model": m["id"],
         "price_matched_by": m.get("_matched_by"),
+        "price_source": "openrouter",
     }
+
+
+def claude_code_cost(result_event):
+    """Claude Code's own API-equivalent cost for a run: Anthropic's API list price for the tokens it used, which
+    Claude Code works out at the end of the run (total_cost_usd, each model's costBasis "list"), cache reads and
+    writes priced as such. None when it didn't give one at list price."""
+    ev = result_event or {}
+    usd, by_model = ev.get("total_cost_usd"), ev.get("modelUsage") or {}
+    bases = {m.get("costBasis") for m in by_model.values() if isinstance(m, dict)}
+    if not isinstance(usd, (int, float)) or not by_model or bases != {"list"}:
+        return None
+    models = ", ".join(sorted(by_model))
+    return {"api_equivalent_usd": round(float(usd), 4),
+            "price_basis": (f"Anthropic API list price for {models}, as Claude Code worked it out at the end of the "
+                            "run (cache reads and writes priced as such). Run on Anthropic's servers on a subscription "
+                            "plan; no API money was spent."),
+            "price_source_model": models, "price_matched_by": "Claude Code's own report",
+            "price_source": "anthropic"}

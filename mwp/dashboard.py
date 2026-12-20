@@ -71,10 +71,14 @@ def cached(key, ttl, fn):
 # ---------- small helpers ----------
 
 def ctx_label(tokens):
+    """32768 → 32K (a local engine's power of two); 272000 → 272K and 1000000 → 1M (a provider's round number)."""
     if not tokens:
         return None
-    k = int(tokens) / 1024
-    return f"{k:g}K"
+    n = int(tokens)
+    if n % 1000 == 0:
+        return f"{n / 1e6:g}M" if n % 1_000_000 == 0 else f"{n // 1000}K"
+    k = n / 1024
+    return f"{k / 1024:g}M" if n % (1024 * 1024) == 0 else f"{k:g}K"
 
 
 def when(text_or_ts):
@@ -635,6 +639,8 @@ def history(titles, ledger):
                                   if c is not None), None),
                 "cost_note": None if f.get("cost_usd") is not None or g.get("cost_usd") is not None
                 else (later.get(run_id) or {}).get("price_basis"),
+                "price_source": (f.get("price_source") if f.get("cost_usd") is not None or g.get("cost_usd") is not None
+                                 else (later.get(run_id) or {}).get("price_source")),
                 "memory_peak_gb": mem.get("peak_gb"), "memory_model_gb": mem.get("model_gb"),
                 "memory_context_gb": mem.get("context_gb"),
                 "gpu_peak_pct": g.get("gpu_peak_pct"), "cpu_peak_pct": g.get("cpu_peak_pct")}
@@ -915,12 +921,13 @@ def running_view(titles):
                                         "started_at", "building_started", "tokens", "speed", "cost_usd", "memory",
                                         "gpu_pct", "cpu_pct", "peaks", "last_activity", "streaming", "outcome", "reached",
                                         "outcome_detail", "ended_at", "status", "elapsed_seconds", "sandbox_checks",
-                                        "updated_at")}
+                                        "updated_at", "price_source")}
         arena["priced"] = None if "cost_usd" not in lv else lv["cost_usd"] is not None
         if lv.get("step") == "done" and lv.get("cost_usd") is None:   # a price found after the run fills the gap
             later = priced_later(read_ledger()).get(lv.get("run_id"))
             if later:
-                arena.update(cost_usd=later["cost_usd"], priced=True, priced_later=True)
+                arena.update(cost_usd=later["cost_usd"], priced=True, priced_later=True,
+                             price_source=later.get("price_source"))
         arena["effort_label"] = EFFORTS.get(lv.get("effort"), lv.get("effort"))
         arena["context_label"] = ctx_label(lv.get("context_tokens"))
         arena["engine"] = {"name": eng.get("name"), "version": eng.get("version"), "backend": eng.get("backend")}

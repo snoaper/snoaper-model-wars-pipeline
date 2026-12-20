@@ -154,11 +154,13 @@ def card(record, round_, title, play_url):
     name = engine.get("name")
     if engine.get("hosted"):
         harness = (record.get("harness") or {})
+        # "codex-cli 0.179.0" → "0.179.0": the name is said just before it
+        version = re.sub(r"^(codex-cli|claude-code|antigravity)\s+", "", str(harness.get("version") or ""), flags=re.I)
         lines = [
             f"Run automatically by the Model Wars Pipeline on this Mac, in a sealed sandbox whose only network access was "
             f"{PROVIDER.get(name, 'the provider')}'s own servers.",
             f"Model run by {PROVIDER.get(name, 'its provider')} on its servers, through "
-            f"{harness.get('name') or HARNESS.get(name, 'Codex CLI')} {harness.get('version') or ''}".rstrip()
+            f"{harness.get('name') or HARNESS.get(name, 'Codex CLI')} {version}".rstrip()
             + f", signed in with a {eng} subscription"
             + (f", {_n(engine.get('context_length'))}-token context" if engine.get("context_length") else "") + ".",
         ]

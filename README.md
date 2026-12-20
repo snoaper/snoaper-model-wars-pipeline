@@ -141,8 +141,11 @@ localhost that lets it reach its provider's own hosts (chatgpt.com and auth.open
 much, and the run's record lists every connection. The self-test before each run checks the provider is reachable
 through the gate and another site isn't.
 
-A frontier run's tokens are the CLI's own report (there's no engine on this Mac to count them). Its cost is the API
-list price, as with local models, and says no API money was spent. Before anything is kept, each run's build and
+A frontier run's tokens are the CLI's own report at the end of the run (there's no engine on this Mac to count them,
+and the gate can't see inside the encrypted traffic). Its cost is the API-equivalent at list price, and says no API
+money was spent: for Claude, the figure Claude Code works out from Anthropic's own prices; for ChatGPT, OpenRouter's
+list price, as with local models. Speed, memory and GPU aren't shown for these runs: the model runs on its
+provider's servers, not this Mac. Before anything is kept, each run's build and
 files are checked for a sign-in: if one turns up, the run fails, those files are deleted and nothing is sent. The
 upload checks again. When a plan's usage limit is reached, the job and the rest of that plan's jobs wait until it
 resets; if the provider refuses the sign-in, they wait and the dashboard asks you to sign in again.

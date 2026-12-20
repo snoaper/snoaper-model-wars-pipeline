@@ -197,7 +197,7 @@ class _Sampler(threading.Thread):
                   "speed": {"now": lv["speed_now"], "lowest": lv["speed_lowest"], "highest": lv["speed_highest"]},
                   "streaming": lv["streaming"], "requests": lv["requests"],
                   "last_activity": self.proxy.last_activity}
-        if n % 5 == 0:
+        if n % 5 == 0 and self.cost_fn:
             try:
                 fields["cost_usd"] = self.cost_fn({"input_tokens": lv["input"], "cached_input_tokens": lv["cached_input"],
                                                    "output_tokens": lv["output"]}).get("api_equivalent_usd")

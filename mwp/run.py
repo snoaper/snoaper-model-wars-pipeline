@@ -271,7 +271,8 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                 f"{'Claude Code' if eng.NAME == 'claude' else 'Codex'} at effort '{effort}' …")
             live.step("building", sandbox_checks=len(checks), building_started=time.time())
             live.watch(counter or proxy, eng.NAME, model.get("storage_gb"),
-                       lambda usage: pricing.cost(model.get("base_model"), model_id, usage, hosted=hosted))
+                       None if eng.NAME == "claude"   # Claude Code gives Anthropic's price when the run ends
+                       else lambda usage: pricing.cost(model.get("base_model"), model_id, usage, hosted=hosted))
             limit_s = timeout_min * 60 if timeout_min else None
             if eng.NAME == "claude":
                 result = claude_code.run(run_dir, prompt_text, model_id, effort, config.PROXY_PORT, limit_s,
@@ -404,10 +405,11 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                        "idle_stop_seconds": config.IDLE_STOP_MIN * 60,
                        "timed_out": result["timed_out"], "stopped_for": result["stopped_for"]},
             "tokens": tokens,
-            "cost": pricing.cost(model.get("base_model"), model_id,
-                                 {"input_tokens": tokens["input"] or 0, "cached_input_tokens": tokens["cached_input"] or 0,
-                                  "cache_write_tokens": tokens.get("cache_write") or 0,
-                                  "output_tokens": tokens["output"] or 0}, hosted=hosted),
+            "cost": ((pricing.claude_code_cost(result.get("result_event")) if eng.NAME == "claude" else None)
+                     or pricing.cost(model.get("base_model"), model_id,
+                                     {"input_tokens": tokens["input"] or 0, "cached_input_tokens": tokens["cached_input"] or 0,
+                                      "cache_write_tokens": tokens.get("cache_write") or 0,
+                                      "output_tokens": tokens["output"] or 0}, hosted=hosted)),
             "requests": {"count": engine_sum["requests"], "failed": engine_sum["failed_requests"],
                          "rejected_by_proxy": engine_sum["rejected"]},
             **({"network": proxy.summary()} if hosted else {}),
@@ -434,6 +436,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         live.step("checks", status=record.get("status"), status_detail=record.get("status_detail"),
                   tokens={k: (record.get("tokens") or {}).get(k) for k in ("input", "output", "total")},
                   cost_usd=(record.get("cost") or {}).get("api_equivalent_usd"),
+                  price_source=(record.get("cost") or {}).get("price_source"),
                   elapsed_seconds=(record.get("timing") or {}).get("elapsed_seconds"))
         problems = package.validate(record, bundle) if ran else []
         record["validation"] = {"passed": ran and not problems, "problems": problems, "checked_at": iso(time.time())}
@@ -585,6 +588,7 @@ def ledger_facts(record):
             "status_detail": record.get("status_detail"),
             "tokens": {"input": t.get("input"), "output": t.get("output"), "total": t.get("total")},
             "cost_usd": (record.get("cost") or {}).get("api_equivalent_usd"),
+            "price_source": (record.get("cost") or {}).get("price_source"),
             "elapsed_seconds": (record.get("timing") or {}).get("elapsed_seconds")}
 
 

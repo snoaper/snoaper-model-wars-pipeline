@@ -67,7 +67,8 @@ for mid, (i, cw, cr, o) in (("msg_1", (12, 3000, 0, 400)), ("msg_2", (8, 200, 30
 out({"type": "result", "subtype": "success", "is_error": False, "num_turns": 2,
      "result": "made index.html" + (" TOKEN_OK" if token == "%TOKEN%" else " TOKEN_WRONG") + (" ENV_CLEAN" if env_clean else " ENV_HAS_TOKEN") + (" PROXY_SET" if proxy else ""),
      "usage": {"input_tokens": 20, "cache_creation_input_tokens": 3200, "cache_read_input_tokens": 3000, "output_tokens": 1000},
-     "modelUsage": {model: {"inputTokens": 20, "outputTokens": 1000}}})
+     "modelUsage": {model: dict({"inputTokens": 20, "outputTokens": 1000}, **({"costUSD": 0.1234, "costBasis": "list"} if "PRICED" in prompt else {}))},
+     **({"total_cost_usd": 0.1234} if "PRICED" in prompt else {})})
 '''.replace("%d", str(NOW + 7200)).replace("%TOKEN%", TOKEN))
 FAKE_CLAUDE.chmod(0o755)
 
@@ -230,6 +231,25 @@ want = (20 * 8 + 3000 * 0.2 + 3200 * 10 + 1000 * 40) / 1e6
 check("...its cost prices cache writes as cache writes, and says no API money was spent",
       abs(rec["cost"]["api_equivalent_usd"] - round(want, 4)) < 1e-9 and "subscription" in rec["cost"]["price_basis"],
       rec["cost"])
+check("...priced from OpenRouter when Claude Code gives no cost of its own",
+      rec["cost"].get("price_source") == "openrouter", rec["cost"])
+rec_p, bundle_p = run.run_job("claude-test-1", str(prompt("priced", "PRICED Make a page.")), "high", engine="claude",
+                              timeout_min=5, log=lambda m: None)
+check("a Claude run's cost is Claude Code's own figure at Anthropic's list price, when it gives one",
+      rec_p["cost"]["api_equivalent_usd"] == 0.1234 and rec_p["cost"]["price_source"] == "anthropic"
+      and "Anthropic API list price" in rec_p["cost"]["price_basis"] and "no API money" in rec_p["cost"]["price_basis"],
+      rec_p["cost"])
+led = [json.loads(l) for l in config.LEDGER.read_text().splitlines() if l.strip()]
+mine = [l for l in led if l.get("run_id") == rec_p["run_id"] and "event" not in l]
+check("...and the ledger says where the price came from",
+      bool(mine) and mine[-1].get("cost_usd") == 0.1234 and mine[-1].get("price_source") == "anthropic", mine[-1:])
+from mwp import pricing  # noqa: E402
+check("...a cost Claude Code gives at another basis, or none, isn't used",
+      pricing.claude_code_cost({"total_cost_usd": 1.0, "modelUsage": {"m": {"costBasis": "subscription"}}}) is None
+      and pricing.claude_code_cost({"modelUsage": {"m": {"costBasis": "list"}}}) is None
+      and pricing.claude_code_cost(None) is None
+      and pricing.claude_code_cost({"total_cost_usd": 0.5, "modelUsage": {"a": {"costBasis": "list"},
+                                                                         "b": {"costBasis": "list"}}})["price_source_model"] == "a, b")
 check("...the effort it was sent is recorded, with why it can't be verified",
       rec["effort"]["verified"] is None and "--effort high" in rec["effort"]["verified_note"], rec["effort"])
 check("...the harness is Claude Code, on the Claude subscription",
