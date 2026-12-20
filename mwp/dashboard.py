@@ -744,13 +744,13 @@ def history(titles, ledger):
             chip, tone = {"failed": ("Failed", "red"), "held": ("Held", "amber"), "blocked": ("Blocked", "amber"),
                           "stopped": ("Stopped", "grey")}[j["status"]]
             note = j["detail"]
-        later = passed_tests.get(j["source"]) if j["status"] != "done" and j["prompt_kind"] == "test" else None
-        settled = bool(later and later["id"] > j["id"])
+        passed = passed_tests.get(j["source"]) if j["status"] != "done" and j["prompt_kind"] == "test" else None
+        settled = bool(passed and passed["id"] > j["id"])   # (not "later": six() reads that name for costs)
         if settled:
-            name = ENGINE_NAMES.get(later["engine"], later["engine"])
+            name = ENGINE_NAMES.get(passed["engine"], passed["engine"])
             before = re.sub(r"\s*Its Ollama build needs Ollama [\d.]+; this Mac has [\d.]+\.?", "", j["detail"] or "")
             chip, tone = f"Passed on {name}", "green"
-            note = (f"Tested again on {name} (job #{later['id']}), which passed: its rounds run on {name}. "
+            note = (f"Tested again on {name} (job #{passed['id']}), which passed: its rounds run on {name}. "
                     f"This first test, on {ENGINE_NAMES.get(j['engine'], j['engine'])}: {before}").strip()
         out.append({
             "job_id": j["id"], "run_id": run_id, "when": when(j["finished_at"]), "t": sort_key(j["finished_at"]),

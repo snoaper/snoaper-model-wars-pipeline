@@ -152,7 +152,9 @@ queue.finish(t3, "held", "total tokens is not above zero")
 row = next((h for h in dashboard.history({}, []) if h["job_id"] == t1), None)
 check("a failed test with no later pass stays Failed, with Retry", row and row["chip"] == "Failed" and row["can_retry"], row)
 t2, _ = queue.add("glimmer-test:30b-nvfp4", str(smoke), "high", engine="ollama", source="discovery test: glimmer-test")
-queue.finish(t2, "done", "complete; not uploaded (pipeline test)", upload="not uploaded (pipeline test)")
+queue.finish(t2, "done", "complete; not uploaded (pipeline test)", upload="not uploaded (pipeline test)",
+             run_id="20261220-145114-ollama-glimmer-test-high")
+queue.update(t1, run_id="20261220-142203-exo-glimmer-test-high")   # runs that really ran: History reads their figures
 rows = dashboard.history({}, [])
 row = next((h for h in rows if h["job_id"] == t1), None)
 check("once its Ollama build passes, the failed test says so", row and row["chip"] == "Passed on Ollama"
