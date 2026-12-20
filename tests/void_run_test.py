@@ -165,6 +165,16 @@ check("...and no Retry", row and row["can_retry"] is False)
 row3 = next((h for h in rows if h["job_id"] == t3), None)
 check("another model's test isn't touched", row3 and row3["chip"] == "Held" and row3["can_retry"], row3)
 
+# --- one broken part of the dashboard's state doesn't stop the rest (the app waits for this call before it shows
+# the page: on 20 December a History bug left it showing "The dashboard is taking a long time to start")
+real_history = dashboard.history
+dashboard.history = lambda t, l: (_ for _ in ()).throw(AttributeError("'NoneType' object has no attribute 'get'"))
+st = dashboard.state()
+check("the state call still answers when History breaks", st["history"] == [] and "AttributeError" in st["errors"]["history"]
+      and "waiting" in st and "lifetime" in st, st.get("errors"))
+dashboard.history = real_history
+check("...and with nothing broken there are no errors", "errors" not in dashboard.state())
+
 # --- the runner's own use of it (the part that went wrong at first: inside run_job, `quiet` is the quiet check it
 # was given, so run_job must reach the watch only through these module-level helpers)
 import ast  # noqa: E402

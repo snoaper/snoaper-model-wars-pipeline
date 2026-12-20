@@ -594,6 +594,7 @@ function runningCard() {
 
 function waitingList() {
   const w = S.waiting || [];
+  if (S.errors && S.errors.waiting) return `<li class="empty">Couldn't read the queue: ${esc(S.errors.waiting)}</li>`;
   if (!w.length) return `<li class="empty">Nothing waiting. The daily run at ${esc((S.schedule || {}).time || "06:00")} queues new models.</li>`;
   return w.map((j) => {
     const chipClass = j.off ? "c-grey" : j.chip === "Next up" ? "c-blue" : j.chip === "Waiting" || j.chip === "Downloads first" ? "c-amber" : "c-grey";
@@ -854,6 +855,7 @@ function figuresBox(f, x) {
 
 function historyList() {
   const h = S.history || [];
+  if (S.errors && S.errors.history) return `<p class="empty">Couldn't read History: ${esc(S.errors.history)}</p>`;
   if (!h.length) return `<p class="empty">Nothing has finished yet.</p>`;
   if (!figsSeeded && h[0].run_id) { openFigs.add(h[0].run_id); figsSeeded = true; }
   return h.map((x) => {

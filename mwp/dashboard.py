@@ -18,6 +18,7 @@ import http.server
 import json
 import os
 import re
+import sys
 import shutil
 import socketserver
 import threading
@@ -1039,17 +1040,35 @@ def running_view(titles):
 
 
 def state():
-    titles = prompt_titles()
-    ledger = read_ledger()
-    job, arena = running_view(titles)
+    """Everything the page shows. Each part is read on its own: a part that fails is left empty and named in
+    "errors" (the folder and discovery panels show it), so one broken part can't stop the dashboard loading. The app
+    waits for this call to answer before it shows the page."""
+    errors = {}
+
+    def part(name, fn, empty):
+        try:
+            return fn()
+        except Exception as e:
+            errors[name] = f"{type(e).__name__}: {e}"
+            print(f"dashboard: couldn't read {name}: {errors[name]}", file=sys.stderr, flush=True)
+            return empty(errors[name]) if callable(empty) else empty
+
+    titles = part("prompts", prompt_titles, {})
+    ledger = part("ledger", read_ledger, [])
+    job, arena = part("running", lambda: running_view(titles), (None, None))
     now = time.time()
-    return {
-        "now": now, "machine": machine(), "engines": engines_info(), "upload": upload_info(), "schedule": schedule_info(),
-        "milestones": MILESTONES, "running": job, "arena": arena, "waiting": waiting_jobs(titles),
-        "history": history(titles, ledger), "lifetime": lifetime(ledger), "folder": model_folder(titles, ledger),
-        "discovery": discovery_view(),
-        "idle_stop_min": config.IDLE_STOP_MIN, "worker": worker.status(), "project": str(config.PROJECT), "data": str(config.DATA), "contexts": [{"tokens": c, "label": ctx_label(c)} for c in CONTEXTS],
+    out = {
+        "now": now, "machine": part("machine", machine, {}), "engines": part("engines", engines_info, {}),
+        "upload": part("upload", upload_info, {}), "schedule": part("schedule", schedule_info, {}),
+        "milestones": MILESTONES, "running": job, "arena": arena, "waiting": part("waiting", lambda: waiting_jobs(titles), []),
+        "history": part("history", lambda: history(titles, ledger), []), "lifetime": part("lifetime", lambda: lifetime(ledger), {}),
+        "folder": part("folder", lambda: model_folder(titles, ledger), lambda e: {"error": e}),
+        "discovery": part("discovery", discovery_view, lambda e: {"error": e}),
+        "idle_stop_min": config.IDLE_STOP_MIN, "worker": part("worker", worker.status, {}), "project": str(config.PROJECT), "data": str(config.DATA), "contexts": [{"tokens": c, "label": ctx_label(c)} for c in CONTEXTS],
     }
+    if errors:
+        out["errors"] = errors
+    return out
 
 
 # ---------- actions ----------
