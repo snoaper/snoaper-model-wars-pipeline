@@ -163,6 +163,11 @@ pipeline's runs used on it today, in the last 7 days and in all:
   its credit balance, so there's a link to the billing page.
 
 Nothing secret is shown: no sign-in, token or account id.
+
+**Keep at least … % of the plan left** (under each subscription, 10% unless changed): before a frontier job starts,
+the worker checks its plan's usage. When any window has less left than that, the plan's models aren't used: their
+jobs wait until that window resets (only that model's jobs, for a limit the model has to itself). 0 uses all of it.
+Claude's reading is from its last run, so a window that has reset since doesn't count.
 - **Prompts, apps, schedule.** Where the round prompts come from (snoaper.uk's, so your results compare with ours),
   where Codex, exo and Ollama are installed, the daily start time and the model folder limit.
 

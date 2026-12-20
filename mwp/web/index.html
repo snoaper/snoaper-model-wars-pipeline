@@ -238,6 +238,9 @@ dialog.sdlg::backdrop{background:rgba(8,12,20,.55)}
 .ufoot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px}
 .ufoot button.plain{min-height:32px;padding:0 10px;font-size:12.5px}
 .utok{font-variant-numeric:tabular-nums}
+.ufloor{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:6px;font-size:13px;font-weight:600}
+.ufloor input{width:72px;min-height:36px;font:inherit;font-variant-numeric:tabular-nums;text-align:right}
+.ufloor small{flex-basis:100%;font-weight:400}
 .fpbox{width:100%;display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--tile)}
 .fpbox .mono{word-break:break-all}
 .serr{color:var(--red);font-size:13px;font-weight:600}
@@ -842,7 +845,8 @@ function render() {
 // Saved on this Mac in data/settings.json. Tokens go straight into the Keychain: the page never gets one back.
 let SET = null, PUB = null, pubTimer = null, setMode = {up: null, hf: null}, newFingerprint = null;
 let USAGE = null, usageBusy = false;   // each signed-in account's usage, read after Settings opens
-const FIELDS = ["machine", "prompts_from", "upload_endpoint", "upload_catalog", "site_page", "codex", "exo_app", "ollama_app", "model_folder_limit_gb", "daily_at"];
+const FIELDS = ["machine", "prompts_from", "upload_endpoint", "upload_catalog", "site_page", "codex", "exo_app", "ollama_app", "model_folder_limit_gb", "daily_at",
+  "usage_floor_chatgpt", "usage_floor_claude", "usage_floor_google"];
 
 // ---------- Models: every model the pipeline is working on, each with an on/off switch ----------
 
@@ -1009,7 +1013,7 @@ function frontierRows() {
     let row = `<div class="srow"><div><strong>${esc(f.name)} <span class="muted" style="font-weight:500">(${esc(f.cli)})</span></strong>
       <span class="note">${esc(f.note)}</span>
       <span class="small">${chip}${f.detail && !busy ? " · " + esc(f.detail) : ""}</span>
-      ${f.signed_in && !busy ? usageBlock(p) : ""}</div>
+      ${f.signed_in && !busy ? usageBlock(p) + floorBox(p) : ""}</div>
       <div class="sbtns">${btn}</div>`;
     if (s && (busy || s.state === "failed")) {
       row += `<div class="frsign"><span class="small" role="status">${esc(s.message || "")}</span>`;
@@ -1070,14 +1074,20 @@ function agoShort(s) {
   return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : whenShort(s);
 }
 const tok = (n) => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M" : n >= 1e4 ? Math.round(n / 1e3) + "k" : num(n);
-function usageWindow(w) {
+function usageWindow(w, floor) {
   const used = w.used_pct == null ? null : Math.max(0, Math.min(100, Number(w.used_pct)));
   const full = w.status === "rejected" || used >= 100;
-  const cls = full ? "full" : used >= 80 ? "hi" : "";
-  const fig = used == null ? (full ? "Limit reached" : "–") : full ? "Limit reached" : `${Math.round(used)}% used · ${Math.round(100 - used)}% left`;
+  const under = !full && used != null && floor > 0 && 100 - used < floor;   // its plan's models wait until it resets
+  const cls = full || under ? "full" : used >= 80 ? "hi" : "";
+  const fig = used == null ? (full ? "Limit reached" : "–") : full ? "Limit reached" : under ? `${Math.round(100 - used)}% left · under your ${floor}%` : `${Math.round(used)}% used · ${Math.round(100 - used)}% left`;
   return `<div class="uwin"><strong>${esc(w.name)}</strong><span class="num">${esc(fig)}</span>
     ${used == null ? "" : `<div class="ubar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(used)}" aria-label="${esc(w.name)}: ${Math.round(used)}% used"><i class="${cls}" style="width:${used}%"></i></div>`}
     ${w.resets_at ? `<span class="small" style="grid-column:1/-1">Resets ${esc(whenShort(w.resets_at))}</span>` : ""}</div>`;
+}
+function floorBox(p) {
+  const k = "usage_floor_" + p, st = SET.settings, v = st[k] == null ? (SET.defaults[k] ?? 10) : st[k];
+  return `<label class="ufloor" for="sf-${k}">Keep at least <input id="sf-${k}" name="${k}" type="number" inputmode="numeric" min="0" max="90" step="1" value="${esc(v)}" aria-describedby="sf-${k}-hint"> % of the plan left
+    <small id="sf-${k}-hint" class="small">When less is left in any usage window, this plan's models aren't used: their rounds wait until it resets. 0 uses all of it.</small></label>`;
 }
 function usageBlock(p) {
   if (!USAGE) return "";
@@ -1094,7 +1104,7 @@ function usageBlock(p) {
     }
   } else {
     if (u.plan) h += `<span class="small">${esc(u.plan)} plan${u.limit_reached ? ` · <span class="chip c-red">Limit reached</span>` : ""}</span>`;
-    h += (u.windows || []).map(usageWindow).join("");
+    h += (u.windows || []).map((w) => usageWindow(w, u.floor)).join("");
     if (u.credits) h += `<span class="small">Credits left: <strong class="t2 utok">${u.credits.unlimited ? "unlimited" : esc(num(u.credits.balance))}</strong></span>`;
     if (u.extra_usage) h += `<span class="small">Extra usage: ${esc(u.extra_usage)}</span>`;
     if ((u.lines || []).length) h += `<pre class="small mono" style="margin:0;white-space:pre-wrap">${esc(u.lines.join("\n"))}</pre>`;
@@ -1237,7 +1247,10 @@ function settingsForm() {
 }
 
 function redrawSignins() {
+  const typed = {};
+  document.querySelectorAll('input[id^="sf-usage_floor_"]').forEach((i) => { typed[i.id] = i.value; });
   const el = $("set-signins"); if (el) el.innerHTML = signins();
+  for (const [id, v] of Object.entries(typed)) { const i = $(id); if (i) i.value = v; }
   const up = $("set-uptoken"); if (up) up.innerHTML = uploadToken();
 }
 
@@ -1247,7 +1260,7 @@ async function saveSettings() {
     const el = $("sf-" + k);
     if (!el) continue;
     let v = el.value.trim();
-    if (k === "model_folder_limit_gb") { if (v === "") continue; v = Number(v); }
+    if (k === "model_folder_limit_gb" || k.startsWith("usage_floor_")) { if (v === "") continue; v = Number(v); }
     if (String(v) !== String(st[k] == null ? "" : st[k])) ch[k] = v;
   }
   const box = $("sf-upload_on");

@@ -287,14 +287,46 @@ def run_one(job, q, log=stamp):
     return "held"
 
 
-def hold_engine(engine, until, reason, skip=None):
-    """Make every queued job for this engine wait until `until` (a plan's usage limit). Returns how many."""
+def hold_engine(engine, until, reason, skip=None, model=None):
+    """Make every queued job for this engine (or only this model's) wait until `until` (a plan's usage limit).
+    Returns how many."""
     n = 0
     for j in queue.jobs(["queued", "waiting"]):
-        if j["engine"] == engine and j["id"] != skip and (j["not_before"] or 0) < until:
+        if j["engine"] == engine and j["id"] != skip and (j["not_before"] or 0) < until \
+                and (model is None or j["model"] == model):
             queue.update(j["id"], status="waiting", not_before=until, detail=reason)
             n += 1
     return n
+
+
+PLAN_NAMES = {"chatgpt": "ChatGPT", "claude": "Claude", "google": "Google"}
+
+
+def below_plan_floor(job, log):
+    """A frontier job whose plan has less usage left than Settings keeps back (10% unless changed) doesn't start: it
+    waits until that window resets, and so do the plan's other jobs (only this model's, for a limit the model has to
+    itself). Returns whether it waits."""
+    if job["engine"] not in PLAN_NAMES:
+        return False
+    now_job = queue.get(job["id"]) or job
+    if (now_job["not_before"] or 0) > time.time():
+        return True   # held earlier in this pass, with the rest of its plan
+    try:
+        from . import usage
+        low = usage.below_floor(job["engine"], job["model"])
+    except Exception as e:
+        log(f"couldn't read the {PLAN_NAMES[job['engine']]} plan's usage ({type(e).__name__}: {e}); running anyway")
+        return False
+    if not low:
+        return False
+    until = float(low["resets_at"])
+    when = dt.datetime.fromtimestamp(until).strftime("%H:%M on %-d %B")
+    reason = (f"the {PLAN_NAMES[job['engine']]} plan has {low['left_pct']:g}% left ({low['window']}), under the "
+              f"{low['floor']:g}% kept back in Settings; waiting until {when}")
+    queue.update(job["id"], event="usage floor", status="waiting", not_before=until, detail=reason)
+    held = hold_engine(job["engine"], until, reason, skip=job["id"], model=job["model"] if low["model_only"] else None)
+    log(f"job #{job['id']}: {reason}" + (f" ({held} more wait too)" if held else ""))
+    return True
 
 
 def _after_job(job_id, log):
@@ -381,6 +413,8 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                     continue
                 pick = None
                 for j in jobs:
+                    if below_plan_floor(j, log):
+                        continue
                     try:
                         pre = preflight(j["model"], j["effort"], j["engine"], log=log)
                     except RunBlocked as e:

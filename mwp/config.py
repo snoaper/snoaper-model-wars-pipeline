@@ -44,6 +44,9 @@ DEFAULT_SETTINGS = {
     "model_folder_limit_gb": 600,
     "daily_at": "06:00",
     "models_off": [],                       # models switched off in the dashboard's Models list: no longer worked on
+    "usage_floor_chatgpt": 10,              # a frontier plan's models aren't used once less than this share of any of
+    "usage_floor_claude": 10,               # its usage windows is left (percent; 0 uses all of it): its jobs wait
+    "usage_floor_google": 10,               # until that window resets
     "only_when_quiet": True,                # a round starts only when the Mac has the GPU (and CPU) to itself, so its
                                             # timings are genuine. False: rounds run alongside other work, and their
                                             # record and card say the Mac was busy.

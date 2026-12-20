@@ -127,16 +127,17 @@ def chatgpt_from(r):
     rl = r.get("rateLimits") or {}
     windows = []
 
-    def add(limit, prefix=""):
+    def add(limit, prefix="", model=None):
         for k in ("primary", "secondary"):
             w = limit.get(k)
             if w:
                 windows.append({"name": prefix + window_name(mins=w.get("windowDurationMins")),
-                                "used_pct": w.get("usedPercent"), "resets_at": w.get("resetsAt")})
+                                "used_pct": w.get("usedPercent"), "resets_at": w.get("resetsAt"),
+                                **({"model": model} if model else {})})
     add(rl)
     for lid, other in (r.get("rateLimitsByLimitId") or {}).items():
         if lid != rl.get("limitId") and isinstance(other, dict):
-            add(other, f"{other.get('limitName') or lid}: ")
+            add(other, f"{other.get('limitName') or lid}: ", model=other.get("normalModelSlug") or other.get("limitName") or lid)
     c = rl.get("credits") or {}
     credits = None
     if c.get("unlimited"):
@@ -203,7 +204,8 @@ def claude():
         who = model_name(d["model"]) + "'s own limit" if d.get("model") else "the model's own limit"
         windows.append({"name": "This week, " + who, "used_pct": _pct(mine.get("utilization")),
                         "resets_at": mine.get("resets_at", mine.get("resetsAt")),
-                        "status": "rejected" if mine.get("at_limit") else mine.get("status", "allowed")})
+                        "status": "rejected" if mine.get("at_limit") else mine.get("status", "allowed"),
+                        "model": d.get("model") or "an unknown model"})
     if not windows and info.get("rateLimitType"):
         windows = [{"name": window_name(key=info["rateLimitType"]), "used_pct": None, "resets_at": info.get("resetsAt"),
                     "status": info.get("status")}]
@@ -217,6 +219,7 @@ def claude():
 # ---------- Google, through Antigravity ----------
 
 _NAME_KEYS = ("displayName", "modelName", "label", "quotaName", "metric", "name", "model", "id")
+_MODEL_KEYS = {"displayName", "modelName", "model"}
 _RESET_KEYS = ("resetTime", "resetsAt", "resetAt", "reset_time", "resets_at", "reset_at")
 
 
@@ -251,24 +254,30 @@ def quota_windows(data, limit=12):
                 return round(o["used"] / lim * 100, 1)
         return None
 
-    def walk(o, label):
+    def walk(o, label, model=None):
         if len(out) >= limit:
             return
         if isinstance(o, dict):
-            name = next((str(o[k]) for k in _NAME_KEYS if isinstance(o.get(k), str) and o[k]), label)
+            own = next((str(o[k]) for k in _NAME_KEYS if isinstance(o.get(k), str) and o[k]), None)
+            name = own or label
+            # a quota that names its model (here or in the entry it sits in) is that model's; one named only by its
+            # key applies to every model
+            if own and _MODEL_KEYS & set(o) and own.lower() not in ("quota", "total", "overall"):
+                model = own
             try:
                 used = used_of(o)
             except (TypeError, ValueError):
                 used = None
             if used is not None:
                 reset = next((_when(o[k]) for k in _RESET_KEYS if o.get(k) is not None), None)
-                out.append({"name": name or "Quota", "used_pct": max(0.0, min(100.0, used)), "resets_at": reset})
+                out.append({"name": name or "Quota", "used_pct": max(0.0, min(100.0, used)), "resets_at": reset,
+                            **({"model": model} if model else {})})
                 return
             for k, v in o.items():
-                walk(v, name if name != label else str(k))
+                walk(v, name if name != label else str(k), model)
         elif isinstance(o, list):
             for v in o:
-                walk(v, label)
+                walk(v, label, model)
     walk(data, None)
     return out
 
@@ -355,6 +364,64 @@ def tokens_used(engine, now=None, ledger=None):
     return out
 
 
+# ---------- the floor: a plan's models aren't used once too little is left ----------
+
+def floor_for(engine):
+    try:
+        return max(0.0, float(config.settings().get(f"usage_floor_{engine}", 10)))
+    except (TypeError, ValueError):
+        return 10.0
+
+
+def _norm(s):
+    return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+
+
+def same_model(scope, model):
+    a, b = _norm(scope), _norm(model)
+    return bool(a and b) and (a in b or b in a)
+
+
+def reading(engine):
+    """The plan's usage as Settings shows it (ChatGPT's and Google's kept five minutes; Claude's from its last run)."""
+    if engine == "claude":
+        return claude()
+    fn = {"chatgpt": chatgpt, "google": google}.get(engine)
+    return _cached(engine, fn, False) if fn else {}
+
+
+def below_floor(engine, model, floor=None, now=None, read=None):
+    """The usage window that leaves this model's plan with less than its floor, or None: {"window", "left_pct",
+    "floor", "resets_at", "model_only"}. A window that has reset since it was read, or that belongs to another model,
+    doesn't count. When several are under, the one that resets last (the jobs wait for all of them). No reading (an
+    error, or none yet) is None: the run goes ahead, and a limit it meets still holds the jobs as before."""
+    floor = floor_for(engine) if floor is None else float(floor)
+    if floor <= 0:
+        return None
+    now = time.time() if now is None else now
+    r = (read or reading)(engine) or {}
+    low = None
+    for w in r.get("windows") or []:
+        reset = w.get("resets_at")
+        if reset and reset <= now:
+            continue
+        if w.get("model") and not same_model(w["model"], model):
+            continue
+        if w.get("status") == "rejected":
+            left = 0.0
+        elif w.get("used_pct") is None:
+            continue
+        else:
+            left = max(0.0, 100.0 - float(w["used_pct"]))
+        if left >= floor:
+            continue
+        until = reset or now + 3600   # no reset time given: look again in an hour
+        if low is None or until > low["resets_at"]:
+            low = {"window": w.get("name") or "Limit", "left_pct": round(left, 1), "floor": floor,
+                   "resets_at": until, "model_only": bool(w.get("model"))}
+    return low
+
+
 # ---------- all of it, for Settings ----------
 
 def view(signed_in, hf_set, fresh=False):
@@ -379,5 +446,5 @@ def view(signed_in, hf_set, fresh=False):
         out["claude"] = claude()
     for p in ("chatgpt", "claude", "google"):
         if p in out:
-            out[p] = dict(out[p], tokens_used=tokens_used(p))
+            out[p] = dict(out[p], tokens_used=tokens_used(p), floor=floor_for(p))
     return out

@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -90,11 +91,15 @@ g = usage.quota_windows({"models": [{"displayName": "Gemini 3.5 Pro", "quotaInfo
                                     {"modelName": "Gemini 3.5 Flash", "usedPercent": 10}]})
 check("Google: remaining fractions and used percentages, under each model's name",
       [(w["name"], w["used_pct"]) for w in g] == [("Gemini 3.5 Pro", 75.0), ("Gemini 3.5 Flash", 10.0)], g)
+check("Google: each model's quota is that model's, also when its figures sit one level down",
+      [w.get("model") for w in g] == ["Gemini 3.5 Pro", "Gemini 3.5 Flash"], g)
 check("Google: an ISO reset time becomes a timestamp",
       g[0]["resets_at"] == dt.datetime(2026, 12, 21, tzinfo=dt.timezone.utc).timestamp(), g[0])
 g = usage.quota_windows({"quota": {"daily_requests": {"limit": 1000, "remaining": 900, "reset_at": 1797800000000}}})
 check("Google: a limit and what's left, named by its key, with a reset in milliseconds",
       g == [{"name": "daily_requests", "used_pct": 10.0, "resets_at": 1797800000.0}], g)
+check("Google: a quota that names its model is that model's",
+      [w.get("model") for w in usage.quota_windows({"models": [{"displayName": "Gemini 3.5 Pro", "usedPercent": 5}]})] == ["Gemini 3.5 Pro"])
 check("Google: a share used can't go past 100", usage.quota_windows([{"name": "x", "usedPercent": 140}])[0]["used_pct"] == 100.0)
 check("Google: JSON with no quota in it gives nothing", usage.quota_windows({"version": "1.6.1", "ok": True}) == [])
 
@@ -135,6 +140,86 @@ check("view: after a sign-out it's read again", len(calls) == 3, calls)
 usage.google = lambda: (_ for _ in ()).throw(OSError("Antigravity isn't on this Mac"))
 check("view: a plain error is shown as it is",
       usage.view({"google": True}, hf_set=False, fresh=True)["google"]["error"] == "Antigravity isn't on this Mac")
+
+# ---------- the floor: a plan's models aren't used once too little is left ----------
+NOW = 1797800000
+reading = lambda windows: (lambda engine: {"windows": windows})
+W = lambda name, used, reset=NOW + 3600, **kw: dict({"name": name, "used_pct": used, "resets_at": reset}, **kw)
+check("floor: 10% by default for each plan", all(usage.floor_for(p) == 10 for p in ("chatgpt", "claude", "google")))
+check("floor: a plan with more left than its floor is used",
+      usage.below_floor("claude", "claude-fable-5-2", now=NOW, read=reading([W("This week", 50), W("Fable", 74, model="claude-fable-5-2")])) is None)
+low = usage.below_floor("claude", "claude-fable-5-2", now=NOW, read=reading([W("This week", 95, NOW + 100), W("5-hour", 92, NOW + 900)]))
+check("floor: under it in two windows, the jobs wait for the one that resets last",
+      low == {"window": "5-hour", "left_pct": 8.0, "floor": 10.0, "resets_at": NOW + 900, "model_only": False}, low)
+check("floor: exactly at the floor is still allowed",
+      usage.below_floor("chatgpt", "gpt-6.3-astra", now=NOW, read=reading([W("This week", 90)])) is None)
+own = [W("This week, all models", 50), W("This week, Claude Fable 5.2's own limit", 95, model="claude-fable-5-2")]
+check("floor: a model's own limit holds only that model",
+      usage.below_floor("claude", "claude-mythos-5-2", now=NOW, read=reading(own)) is None
+      and usage.below_floor("claude", "claude-fable-5-2", now=NOW, read=reading(own))["model_only"] is True)
+check("floor: ChatGPT's limit for a model matches it by name",
+      usage.below_floor("chatgpt", "gpt-6.3-astra", now=NOW, read=reading([W("GPT-6.3 Astra: This week", 99, model="GPT-6.3 Astra")])) is not None
+      and usage.below_floor("chatgpt", "gpt-6.2-astra", now=NOW, read=reading([W("GPT-6.3 Astra: This week", 99, model="GPT-6.3 Astra")])) is None)
+check("floor: a window that has reset since it was read doesn't count",
+      usage.below_floor("claude", "x", now=NOW, read=reading([W("This week", 99, NOW - 5)])) is None)
+check("floor: a limit reached counts as nothing left",
+      usage.below_floor("claude", "x", now=NOW, read=reading([W("This week", None, status="rejected")]))["left_pct"] == 0.0)
+check("floor: with no reset time given, it looks again in an hour",
+      usage.below_floor("google", "x", now=NOW, read=reading([W("Quota", 99, None)]))["resets_at"] == NOW + 3600)
+check("floor: 0 uses all of it", usage.below_floor("claude", "x", floor=0, now=NOW, read=reading([W("This week", 99)])) is None)
+check("floor: a reading that failed lets the run go ahead",
+      usage.below_floor("chatgpt", "x", now=NOW, read=lambda e: {"error": "Codex didn't answer in time"}) is None)
+cw = usage.chatgpt_from(CODEX)["windows"]
+check("floor: ChatGPT's own windows apply to every model; another limit to the model it names",
+      "model" not in cw[0] and cw[2]["model"] == "GPT-6.3 Astra", cw)
+
+# the worker holds the plan's jobs (or only the model's)
+from mwp import config, dashboard, queue, worker  # noqa: E402
+config.ensure_dirs()
+pf = TMP / "p.md"
+pf.write_text("---\nid: p\ncategory: games\ntitle: P\n---\nMake a page.\n")
+pf2 = TMP / "p2.md"
+pf2.write_text("---\nid: p2\ncategory: games\ntitle: P2\n---\nMake another page.\n")
+a, _ = queue.add("claude-fable-5-2", str(pf), "high", engine="claude")
+b, _ = queue.add("claude-fable-5-2", str(pf2), "high", engine="claude")
+c, _ = queue.add("claude-mythos-5-2", str(pf), "high", engine="claude")
+g, _ = queue.add("gpt-6.3-astra", str(pf), "high", engine="chatgpt")
+lines = []
+real = usage.below_floor
+usage.below_floor = lambda engine, model: ({"window": "This week, Claude Fable 5.2's own limit", "left_pct": 6.0, "floor": 10.0,
+                                            "resets_at": time.time() + 7200, "model_only": True}
+                                           if engine == "claude" and model == "claude-fable-5-2" else None)
+check("worker: a job under its floor doesn't start", worker.below_plan_floor(queue.get(a), lines.append) is True)
+ja, jb, jc = queue.get(a), queue.get(b), queue.get(c)
+check("...it waits until the window resets, and says why", ja["status"] == "waiting" and ja["not_before"] > time.time() + 7000
+      and "6% left" in ja["detail"] and "10% kept back in Settings" in ja["detail"], ja["detail"])
+check("...the same model's other jobs wait too; another model's don't", jb["not_before"] == ja["not_before"] and not jc["not_before"],
+      (jb["not_before"], jc["not_before"]))
+check("...a job already held is skipped without a second look", worker.below_plan_floor(queue.get(b), lines.append) is True
+      and len(lines) == 1, lines)
+check("...jobs over their floor, and local models, start", worker.below_plan_floor(queue.get(c), lines.append) is False
+      and worker.below_plan_floor(queue.get(g), lines.append) is False
+      and worker.below_plan_floor(dict(queue.get(g), engine="ollama"), lines.append) is False)
+usage.below_floor = lambda engine, model: {"window": "This week", "left_pct": 3.0, "floor": 10.0,
+                                           "resets_at": time.time() + 9000, "model_only": False}
+worker.below_plan_floor(queue.get(c), lines.append)
+check("...a plan-wide window holds all of that plan's jobs, not another plan's",
+      queue.get(c)["not_before"] > time.time() + 8000 and not queue.get(g)["not_before"])
+usage.below_floor = lambda engine, model: (_ for _ in ()).throw(RuntimeError("no reading"))
+check("...a reading that breaks lets the job run", worker.below_plan_floor(queue.get(g), lines.append) is False)
+usage.below_floor = real
+
+# the setting
+ok, out = dashboard.save_settings({"usage_floor_claude": 25})
+check("setting: a whole percentage is saved", ok and config.settings()["usage_floor_claude"] == 25 and usage.floor_for("claude") == 25.0)
+check("setting: 0 is allowed", dashboard.save_settings({"usage_floor_chatgpt": 0})[0] and usage.floor_for("chatgpt") == 0)
+for bad in (95, -1, 12.5, "ten", None):
+    ok, why = dashboard.save_settings({"usage_floor_google": bad})
+    if ok:
+        break
+check("setting: over 90, under 0, a fraction or not a number is refused", not ok and "percentage" in why, why)
+check("setting: Settings shows each plan's floor with its usage",
+      usage.view({"claude": True}, hf_set=False)["claude"]["floor"] == 25.0)
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

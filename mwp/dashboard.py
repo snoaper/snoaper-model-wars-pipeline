@@ -254,7 +254,9 @@ def save_settings(body):
               "upload_catalog": "Site catalog", "site_page": "Results page", "codex": "Codex CLI",
               "exo_app": "exo app", "ollama_app": "Ollama app", "model_folder_limit_gb": "Model folder limit",
               "daily_at": "Daily start time", "upload_on": "Upload", "publish": "Publishing",
-              "only_when_quiet": "Only run when this Mac has the GPU to itself"}
+              "only_when_quiet": "Only run when this Mac has the GPU to itself",
+              "usage_floor_chatgpt": "ChatGPT: keep at least", "usage_floor_claude": "Claude: keep at least",
+              "usage_floor_google": "Google: keep at least"}
     unknown = [k for k in body if k not in labels]
     if unknown:
         return False, "can't change " + ", ".join(sorted(unknown))
@@ -268,6 +270,14 @@ def save_settings(body):
             if v not in ("off", "cloudflare", "site"):
                 return False, "Publishing: off, cloudflare or site"
             ch[k] = v
+        elif k.startswith("usage_floor_"):
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                return False, f"{labels[k]}: a percentage"
+            if not 0 <= v <= 90 or v != int(v):
+                return False, f"{labels[k]}: a whole percentage from 0 to 90"
+            ch[k] = int(v)
         elif k == "model_folder_limit_gb":
             try:
                 v = float(v)
