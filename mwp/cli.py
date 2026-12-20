@@ -58,7 +58,7 @@ def cmd_model(a):
         print("downloaded.")
         if eng is exo:
             ok, why = exo.supports_tensor(model_id)
-            print("Tensor sharding: supported." if ok else f"Tensor sharding: not available ({why}).")
+            print("Tensor sharding: supported." if ok else f"Tensor sharding: not available ({why}); it runs with pipeline sharding.")
         return 0
     model = eng.describe(model_id)
     if a.measure and model.get("downloaded"):

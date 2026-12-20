@@ -150,7 +150,7 @@ Ollama 0.40 saves conversation caches to disk, and by default they would be shar
 1. Picks the engine, and checks that Codex and the engine are there, that the model is downloaded, and that the effort level is one the model offers.
 2. Unloads every model from that engine, so nothing cached from an earlier run carries over. For Ollama, it also empties the on-disk conversation cache.
 3. Checks there's enough free memory for the model plus 6 GB. If not, the run is blocked and recorded under `data/not-run/`. Use `--force` to run anyway.
-4. Loads the model fresh (exo asks for tensor sharding).
+4. Loads the model fresh. exo asks for tensor sharding, so that with two Macs each layer is split across both. For a model whose tensors exo can't split, it uses pipeline sharding instead: on one Mac that's the same single-device run. The run's record says which it got (`sharding_requested`, `tp_size`, and a `sharding_note` for pipeline).
 5. Creates a sandbox folder with a neutral random name under `/private/tmp/mwp-runs/`. It holds an empty workspace, an empty home folder, and a Codex config that turns off web search, other agents, apps, plugins, browsers, memory and hooks.
 6. Starts the engine proxy. It forwards only the job's model and only the calls Codex needs, refuses tools the engine would run itself (such as web search), and records every request.
 7. Runs the isolation self-test inside the sandbox. If any check fails, the run stops.

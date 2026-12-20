@@ -175,7 +175,7 @@ def download(model_id, on_progress=None, timeout_s=6 * 3600):
         return True
     if not model_card(model_id):
         add_model(model_id)
-    preview = _pick_preview(model_id, "Tensor")
+    preview = placement_preview(model_id)
     inst = list(preview["instance"].values())[0]
     for runner_id, shard in inst["shardAssignments"]["runnerToShard"].items():
         node_id = next(n for n, r in inst["shardAssignments"]["nodeToRunner"].items() if r == runner_id)
@@ -199,14 +199,37 @@ def previews(model_id):
     return d.get("previews", d) if isinstance(d, dict) else d
 
 
-def _pick_preview(model_id, sharding):
-    ps = previews(model_id)
+def _pick_preview(model_id, sharding, ps=None):
+    ps = previews(model_id) if ps is None else ps
     for meta in ("MlxRing", "MlxJaccl"):
         for p in ps:
             if p["sharding"] == sharding and p["instance_meta"] == meta and not p["error"]:
                 return p
     errors = sorted({p["error"] for p in ps if p["error"]})
     raise EngineError(f"exo can't place {model_id} with {sharding} sharding: {'; '.join(errors)}")
+
+
+# Tensor sharding first: with two Macs it splits each layer across both (tensor parallel), and runs started now are
+# placed the way they will be then. A model whose tensors exo can't split (it says "this model does not support tensor
+# parallelism") is placed with Pipeline sharding instead: on one Mac that's the same single-device run, and with two it
+# puts some layers on each. Each run records which it got (sharding_requested, tp_size).
+SHARDINGS = ("Tensor", "Pipeline")
+PIPELINE_NOTE = ("exo can't split this model's tensors, so it's placed with pipeline sharding: on one Mac that's the "
+                 "same single-device run, and across Macs it would put some layers on each rather than share every layer")
+
+
+def placement_preview(model_id, sharding=None):
+    """The placement exo offers: the sharding asked for, or else the first of SHARDINGS that exo can place."""
+    ps = previews(model_id)
+    if sharding:
+        return _pick_preview(model_id, sharding, ps)
+    errors = []
+    for s in SHARDINGS:
+        try:
+            return _pick_preview(model_id, s, ps)
+        except EngineError as e:
+            errors.append(str(e))
+    raise EngineError("; ".join(errors))
 
 
 def supports_tensor(model_id):
@@ -244,9 +267,11 @@ def unload_all(timeout_s=180):
                       f"model processes {model_processes()}")
 
 
-def load(model_id, model=None, sharding="Tensor", timeout_s=900):
-    """Load the model fresh, with a new instance. Returns placement details and the load time."""
-    preview = _pick_preview(model_id, sharding)
+def load(model_id, model=None, sharding=None, timeout_s=900):
+    """Load the model fresh, with a new instance. Returns placement details and the load time. With no sharding
+    given: Tensor, or Pipeline for a model whose tensors exo can't split (placement_preview)."""
+    preview = placement_preview(model_id, sharding)
+    sharding = preview["sharding"]
     inst_kind, inst = list(preview["instance"].items())[0]
     t0 = time.time()
     api("POST", "/instance", {"instance": preview["instance"]})
@@ -272,6 +297,7 @@ def load(model_id, model=None, sharding="Tensor", timeout_s=900):
         "nodes": len(inst["shardAssignments"]["nodeToRunner"]),
         "world_size": world_size,
         "tp_size": world_size if sharding == "Tensor" else 1,
+        "sharding_note": None if sharding == "Tensor" else PIPELINE_NOTE,
         "memory_by_node_gb": {k: round(v / 1e9, 1) for k, v in (preview["memory_delta_by_node"] or {}).items()},
         "load_seconds": round(time.time() - t0, 2),
     }
