@@ -1,6 +1,8 @@
 # Uploading to snoaper.uk
 
-The pipeline uploads every checked run by itself, with plain code and no AI involved. A run goes live as soon as it's stored and checked; there's no approval step.
+With publishing enabled the pipeline uploads checked, complete benchmark runs automatically, with no AI involved.
+A run goes live as soon as it's stored and checked. [Intelligence wrapper trials](USAGE.md#trying-the-intelligence-wrapper)
+stay on the Mac. The uploader refuses them even if a trial folder is copied into the outbox.
 
 The site end is a Cloudflare Worker, `model-wars-runs`. Its source is in [site-worker/](../site-worker/). It sits beside the site and doesn't change the site's own code, repo or files.
 

@@ -35,6 +35,10 @@ The sandbox is built from macOS's own sandboxing, so it needs no downloads. Befo
 
 ## Where things live
 
+An [intelligence wrapper trial](USAGE.md#trying-the-intelligence-wrapper) branches off the usual path.
+The same local model reviews its files in a fresh sandbox under the original time limit. The worker keeps
+both builds on this Mac and skips publishing. Only the files in the workspace pass between the two sandboxes.
+
 ![Where things live: run data is deleted after the run, the result waits in the outbox until the website has it, then it's online; only bookkeeping, failed runs and the live run's figures stay on this Mac](data.svg)
 
 ## The website side
@@ -81,6 +85,7 @@ The sandbox is built from macOS's own sandboxing, so it needs no downloads. Befo
 | exo | [mwp/engines/exo.py](../mwp/engines/exo.py) |
 | Ollama | [mwp/engines/ollama.py](../mwp/engines/ollama.py) |
 | One run | [mwp/run.py](../mwp/run.py) |
+| Optional local review | [mwp/intelligence.py](../mwp/intelligence.py), [mwp/build_checks.py](../mwp/build_checks.py) |
 | Sandbox | [mwp/sandbox.py](../mwp/sandbox.py) |
 | Codex | [mwp/codex.py](../mwp/codex.py) |
 | Engine proxy | [mwp/proxy.py](../mwp/proxy.py) |
@@ -114,6 +119,7 @@ In `data/`:
 |---|---|---|
 | `queue.db` | jobs and their history | yes |
 | `outbox/` | checked runs waiting to upload | until the website has them |
+| `wrapped-runs/` | completed intelligence wrapper trials and their records | yes, local only |
 | `test-runs/` | pipeline tests | yes |
 | `not-run/` | runs blocked before they started | yes |
 | `interrupted/` | partial runs from a crash | yes, to look at |

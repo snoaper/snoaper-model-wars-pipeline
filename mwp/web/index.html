@@ -70,9 +70,9 @@ h1{font-size:26px;font-weight:700;letter-spacing:-0.01em}
 .theme button{min-height:44px;padding:0 16px;border:0;border-radius:999px;cursor:pointer;display:flex;align-items:center;gap:6px;font:600 13px Inter,system-ui,sans-serif;background:transparent;color:var(--text2)}
 .theme button[aria-pressed=true]{background:var(--panel);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.12)}
 .cheer{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border-radius:999px;background:var(--chip);font:600 13px Inter,system-ui,sans-serif;color:var(--text2);cursor:pointer}
-.cheer input{width:18px;height:18px;margin:0;accent-color:var(--accent);cursor:pointer}
+.cheer input,.wrap-choice input{width:18px;height:18px;flex:none;margin:0;accent-color:var(--accent);cursor:pointer}
 .cheer:has(input:checked){color:var(--text)}
-.cheer:has(input:focus-visible){outline:2px solid var(--blue);outline-offset:2px}
+.cheer:has(input:focus-visible),.wrap-choice:has(input:focus-visible){outline:2px solid var(--blue);outline-offset:2px}
 
 /* milestones */
 .ms ol{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:10px}
@@ -98,6 +98,12 @@ h1{font-size:26px;font-weight:700;letter-spacing:-0.01em}
 .jmeta{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
 .ctx{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text2)}
 .ctx select{min-height:36px;padding:0 8px;border-radius:8px;border:1px solid var(--border);background:var(--panel);color:var(--text);font:500 13px Inter,system-ui,sans-serif}
+.wrap-help summary{cursor:pointer;font-weight:600;color:var(--text2)}
+.wrap-help p{margin-top:5px}
+.wrap-choice{display:flex;align-items:center;gap:8px;align-self:flex-start;min-height:36px;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600;color:var(--text2)}
+.wrap-choice:has(input:checked){color:var(--blue)}
+.wrap-choice:has(input[aria-busy=true]){opacity:.65;cursor:progress}
+.wrap-tag{align-self:flex-start}
 .onmac{font-size:12.5px;font-weight:600;color:var(--green);display:flex;align-items:center;gap:6px}
 .notmac{font-size:12.5px;font-weight:600;color:var(--amber);display:flex;align-items:center;gap:6px}
 .moves{display:flex;gap:6px;margin-top:4px}
@@ -343,6 +349,10 @@ li.job.joboff{opacity:.62}
         <span id="q-find-how" class="small">Spaces separate words: a box shows if it has any of them. * stands for any letters, so med* finds MedGemma2.</span>
       </div>
       <p id="q-none" class="empty" hidden aria-live="polite"></p>
+      <details class="wrap-help small">
+        <summary>Intelligence wrapper · Local only</summary>
+        <p id="wrapper-help">The same local model gets a second pass to check, test and fix its own build. Both passes share the workspace files and original time limit. Wrapped results stay on this Mac.</p>
+      </details>
       <div id="q-run" aria-live="polite"></div>
       <ol id="q-wait" class="scroller" aria-label="Waiting jobs" tabindex="0"></ol>
     </section>
@@ -358,9 +368,9 @@ li.job.joboff{opacity:.62}
     </div>
     <div class="col-r">
       <section class="panel" aria-labelledby="up-h">
-        <div class="ph"><h2 id="up-h">History</h2><span class="aside" id="up-aside">sent to your site, or failed</span></div>
+        <div class="ph"><h2 id="up-h">History</h2><span class="aside" id="up-aside"></span></div>
         <div id="hist-list" class="scroller" role="region" aria-label="History entries" tabindex="0"></div>
-        <p class="small">Listed runs get a card on the Model Wars page. Stored runs play on their own site. A failed run sends nothing; Retry puts it back at the top of the queue.</p>
+        <p class="small">Queue with wrapper adds a separate local trial and keeps the original result. Listed runs get a card on the Model Wars page. Stored runs play on their own site. Retry puts a failed run first in the queue.</p>
       </section>
       <section id="disc" class="panel" aria-labelledby="nm-h"></section>
       <section id="life" class="panel" aria-labelledby="lt-h"></section>
@@ -411,6 +421,7 @@ let S = null, skew = 0, online = true, confirmDel = null, confirmStop = false;
 const openFigs = new Set();   // History entries whose figures are open (the newest opens on its own)
 let figsSeeded = false;
 const HPROMPT = new Map();    // run_id -> the prompt its Prompt button copies
+const wrapperChanges = new Map();  // job id -> requested value, until the queue confirms the change
 const last = {};
 const now = () => Date.now() / 1000 + skew;
 
@@ -565,6 +576,24 @@ function engChip(engine) {
 }
 const titleOf = (model, effort, ctx) => [model, effort, ctx ? ctx + " context" : null].filter(Boolean).join(" · ");
 
+function wrapperTag(job, arena) {
+  if (!job || !job.intelligence_wrapper) return "";
+  const stage = arena && arena.step === "building" ? arena.wrapper_stage : null;
+  const pass = stage === "Review" ? "Review 2/2" : stage === "Build" ? "Build 1/2" : "";
+  const copy = job.wrapper_of ? `Copy of #${job.wrapper_of}` : "";
+  return `<span class="chip c-blue wrap-tag">${esc(["Intelligence wrapper", pass, copy].filter(Boolean).join(" · "))}</span>`;
+}
+
+function wrapperChoice(j) {
+  if (j.wrapper_of) return `<div class="jmeta">${wrapperTag(j)}
+    <button class="hbtn" type="button" data-act="remove-wrapped-copy" data-id="${j.id}" data-key="remove-wrap-${j.id}" aria-label="Remove copy #${j.id} from the queue">Remove copy</button></div>`;
+  if (!j.wrapper_editable || j.off) return wrapperTag(j);
+  const saving = wrapperChanges.has(j.id), on = saving ? wrapperChanges.get(j.id) : j.intelligence_wrapper;
+  return `<label class="wrap-choice" title="The same local model checks and fixes its own build. The trial stays on this Mac.">
+    <input type="checkbox" data-wrapper="${j.id}" data-key="wrapper-${j.id}" aria-label="Intelligence wrapper for job #${j.id}" aria-describedby="wrapper-help"${on ? " checked" : ""}${saving ? ' aria-busy="true" aria-disabled="true"' : ""}>
+    Intelligence wrapper${saving ? " · Saving…" : on ? " · Local only" : ""}</label>`;
+}
+
 function activity(a) {
   if (!a || !a.live) return "";
   if (a.step !== "building") {
@@ -636,7 +665,7 @@ function runningCard() {
     <div class="jhead"><span><b>Now</b> · Job #${j.id}${started}</span><span class="chip c-accent">In progress</span></div>
     <span class="jt">${esc(titleOf(j.model, j.effort, (a && a.context_label) || j.context_label))}</span>
     <span class="jr">${esc(j.round_title)}</span>
-    <div class="jmeta">${engChip(j.engine)}</div>
+    <div class="jmeta">${engChip(j.engine)}${wrapperTag(j, a)}</div>
     <div style="display:flex;flex-direction:column;gap:6px">${a && a.job_id === j.id ? activity(a) : ""}</div></div>`;
 }
 
@@ -648,6 +677,7 @@ function waitingList() {
     const chipClass = j.off ? "c-grey" : j.chip === "Next up" ? "c-blue" : j.chip === "Waiting" || j.chip === "Downloads first" ? "c-amber" : "c-grey";
     const ctx = j.context_editable
       ? `<label class="ctx">Context window<select data-ctx="${j.id}" data-key="ctx-${j.id}" aria-label="Context window for job #${j.id}">${(S.contexts || []).map((c) => `<option value="${c.tokens}"${c.tokens === j.context ? " selected" : ""}>${esc(c.label)} tokens</option>`).join("")}</select></label>`
+      : j.wrapper_of ? `<span class="ctx">Context ${esc(j.context_label)} · same as the original</span>`
       : j.hosted ? `<span class="ctx">Context ${esc(j.context_label)} · the model's own</span>`
       : `<span class="ctx">Context ${esc(j.context_label)} · set by the model in ${esc(ENGINE[j.engine] || j.engine)}</span>`;
     const where = j.hosted ? `<span class="onmac">${ICON.tick}Runs on ${esc(j.runs_on || HOSTED[j.engine] || "the provider's servers")} · your ${esc(ENGINE[j.engine] || j.engine)} plan</span>`
@@ -662,7 +692,7 @@ function waitingList() {
       <span class="jt">${esc(titleOf(j.model, j.effort, j.context_label))}</span>
       <span class="jr">${esc(j.round_title)}</span>
       <div class="jmeta">${engChip(j.engine)}${j.need_gb ? `<span class="num" style="font-size:12.5px;color:var(--muted)">needs ${j.need_gb} GB memory</span>` : ""}</div>
-      ${ctx}${where}
+      ${ctx}${where}${wrapperChoice(j)}
       ${j.detail && j.status === "waiting" ? `<span style="font-size:12.5px;color:var(--amber)">${esc(j.detail)}</span>` : ""}
       ${j.off ? "" : `<div class="moves" role="group" aria-label="Move job #${j.id}">${btn("top", "Move to the top", j.first)}${btn("up", "Move up one", j.first)}${btn("down", "Move down one", j.last)}${btn("bottom", "Move to the bottom", j.last)}</div>`}
     </li>`;
@@ -684,7 +714,7 @@ function steps() {
     let cls = "", label = STEP_LABEL[s] || s;
     if (s === "sandbox" && a.sandbox_checks) label = `Sandbox ${a.sandbox_checks}/${a.sandbox_checks}`;
     if (!ended) cls = i < at ? "d" : i === at ? "c" : "";
-    else if (out === "listed") cls = "d";
+    else if (out === "listed" || out === "local") cls = "d";
     else if (out === "stored") { cls = s === "listed" ? "" : "d"; if (s === "listed") label = "Not listed"; }
     else if (out === "failed" || out === "not sent") { cls = i <= at ? "d" : i === at + 1 ? "x" : ""; if (i === at + 1) label = "Not sent"; }
     else { cls = i < at ? "d" : i === at ? "x" : ""; }
@@ -702,6 +732,7 @@ function arena() {
     const why = n && n.status === "waiting" && n.detail ? n.detail : "";   // e.g. the Mac isn't quiet, or a plan's floor
     return `<div class="idle"><h2 id="arena-h" class="mtitle">Nothing running</h2>
       <span class="round">${n ? esc("Next: " + titleOf(n.model, n.effort, n.context_label) + " · " + n.round_title) : "The queue is empty"}</span>
+      ${n && n.intelligence_wrapper ? `<div>${wrapperTag(n)}</div>` : ""}
       ${why ? `<span class="small">Waiting: ${esc(why)}</span>` : ""}</div>`;
   }
   const ended = a.step === "done";
@@ -726,7 +757,7 @@ function arena() {
     const play = h && h.play_url ? ` · <a href="${esc(h.play_url)}" target="_blank" rel="noopener">Play the build<span class="sr"> (opens in a new tab)</span></a>` : "";
     const o = a.outcome;
     const text = {listed: ["c-green", "Finished · listed on " + siteHost()], stored: ["c-green", "Finished · stored on " + siteHost()],
-      failed: ["c-red", "Failed · nothing was sent"], "not sent": ["c-amber", "Finished · not sent"], held: ["c-amber", "Held · its checks failed"],
+      local: ["c-blue", "Finished · kept on this Mac"], failed: ["c-red", "Failed · nothing was sent"], "not sent": ["c-amber", "Finished · not sent"], held: ["c-amber", "Held · its checks failed"],
       error: ["c-red", "Stopped by an error"], stopped: ["c-amber", "Stopped · emergency stop"], blocked: ["c-amber", "Couldn't start"], waiting: ["c-amber", "Waiting to start"],
       void: ["c-amber", "Void · other work slowed it"]}[o] || ["c-grey", "Finished"];
     banner = `<span class="outcome ${text[0]}">${esc(text[1])}${play}</span>`;
@@ -737,7 +768,7 @@ function arena() {
   const gpuMain = ended ? `${pk.gpu_pct ?? "–"}% · ${pk.cpu_pct ?? "–"}%` : `${a.gpu_pct ?? "–"}% · ${a.cpu_pct ?? "–"}%`;
   return `<div class="atop">
       <div class="atitle"><h2 id="arena-h" class="mtitle">${esc(titleOf(a.model, a.effort_label, a.context_label))}</h2>
-        <span class="round">${esc(a.round_title || "")}</span>${banner}</div>
+        <span class="round">${esc(a.round_title || "")}</span>${wrapperTag(a, a)}${banner}</div>
       <div class="pyr" aria-label="Built on"><span>Built on</span>
         <ol aria-label="Layers, top to bottom">
           <li style="clip-path:polygon(28% 0,72% 0,79% 100%,21% 100%)"><span class="k">Agent</span><span class="v num">${esc(agent)}</span></li>
@@ -907,7 +938,8 @@ function historyList() {
   if (!h.length) return `<p class="empty">Nothing has finished yet.</p>`;
   if (!figsSeeded && h[0].run_id) { openFigs.add(h[0].run_id); figsSeeded = true; }
   return h.map((x) => {
-    if (x.run_id) HPROMPT.set(x.run_id, promptFor(x));
+    // The usual analysis prompt asks for a site update. These local trials never go to the site.
+    if (x.run_id && !x.intelligence_wrapper) HPROMPT.set(x.run_id, promptFor(x));
     const chip = {green: "c-green", grey: "c-grey", amber: "c-amber", red: "c-red", blue: "c-blue"}[x.tone] || "c-grey";
     const bad = x.tone === "red" || x.tone === "amber";
     const facts = [x.model, ENGINE[x.engine] || x.engine, x.effort, x.round_title].filter(Boolean).join(" · ");
@@ -916,12 +948,15 @@ function historyList() {
     const figures = x.tokens ? `<span class="m num">${num(x.tokens)} tokens · ${x.cost_usd == null ? "not priced" : usd(x.cost_usd)}</span>` : "";
     return `<article class="he${bad ? " bad" : ""}">
       <div class="jhead"><span class="num mono">${esc(x.when)}${x.job_id ? " · Job #" + x.job_id : ""}</span><span class="chip ${chip}">${esc(x.chip)}</span></div>
-      ${head}${figures}
+      ${head}${wrapperTag(x)}${figures}
+      ${x.wrapped_copy ? `<span class="m" tabindex="-1" data-key="wrap-copy-${x.job_id}">Wrapped copy · Job #${x.wrapped_copy}</span>` : ""}
       ${x.note ? `<span class="${x.tone === "red" ? "why" : "note"}">${esc(x.note)}</span>` : ""}
       ${x.run_id && openFigs.has(x.run_id) ? figuresBox(x.figures, x) : ""}
       <div class="hacts">
         ${x.run_id ? `<button class="hbtn" type="button" data-act="figs" data-run="${esc(x.run_id)}" data-key="fg-${esc(x.run_id)}" aria-expanded="${openFigs.has(x.run_id)}">${ICON.chart}${openFigs.has(x.run_id) ? "Hide figures" : "Figures"}</button>` : ""}
-        ${x.run_id ? `<button class="hbtn" type="button" data-act="hprompt" data-run="${esc(x.run_id)}" data-key="hp-${esc(x.run_id)}" title="Copy a prompt for Claude Code to ${["red", "amber"].includes(x.tone) ? "investigate" : "analyse"} this run">${ICON.copy}Prompt</button>` : ""}
+        ${x.run_id && !x.intelligence_wrapper ? `<button class="hbtn" type="button" data-act="hprompt" data-run="${esc(x.run_id)}" data-key="hp-${esc(x.run_id)}" title="Copy a prompt for Claude Code to ${["red", "amber"].includes(x.tone) ? "investigate" : "analyse"} this run">${ICON.copy}Prompt</button>` : ""}
+        ${x.can_queue_wrapped_copy ? `<button class="hbtn" type="button" data-act="wrapped-copy" data-id="${x.job_id}" data-key="wrap-copy-${x.job_id}" title="Add a local-only trial first in the queue. The original result stays here." aria-label="Queue with wrapper for job #${x.job_id}" aria-describedby="wrapper-help">${ICON.copy}Queue with wrapper</button>` : ""}
+        ${x.can_reveal_wrapped ? `<button class="hbtn" type="button" data-act="reveal-wrapped" data-id="${x.job_id}" data-key="reveal-${x.job_id}" aria-label="Show in Finder for job #${x.job_id}" title="Select this trial’s source.zip in Finder">${ICON.ext}Show in Finder</button>` : ""}
         ${x.play_url ? `<a href="${esc(x.play_url)}" target="_blank" rel="noopener" style="font-size:13.5px;font-weight:600">Play the build<span class="sr"> (opens in a new tab)</span></a>` : ""}
         ${x.can_retry ? `<button class="retry" type="button" data-act="retry" data-id="${x.job_id}" data-key="rt-${x.job_id}">${ICON.retry}Retry</button>` : ""}
       </div>
@@ -965,7 +1000,7 @@ function render() {
   put("hist-list", historyList());
   put("disc", discovery());
   put("life", lifetime());
-  put("up-aside", `sent to ${siteHost()}, or failed`);
+  put("up-aside", `local, sent to ${esc(siteHost())} or failed`);
 }
 
 // ---------- Settings ----------
@@ -1583,29 +1618,34 @@ $("settings").addEventListener("click", async (ev) => {
 });
 $("settings").addEventListener("close", () => { clearTimeout(pubTimer); const i = document.querySelectorAll("#settings input[type=password]"); i.forEach((x) => { x.value = ""; }); setMode = {up: null, hf: null}; newFingerprint = null; USAGE = null; const g = document.querySelector('[data-act="settings"]'); if (g) g.focus(); });
 
-let pollTimer = null, polling = false;
+let pollTimer = null, polling = false, pollAgain = false;
 async function poll() {
-  if (polling) return;
+  // A change saved during this request needs a fresh snapshot. Never paint the older one over it.
+  if (polling) { pollAgain = true; return; }
   polling = true;
   clearTimeout(pollTimer);
   try {
     const r = await fetch("/api/state", {cache: "no-store"});
     if (!r.ok) throw new Error("HTTP " + r.status);
-    S = await r.json();
-    skew = S.now - Date.now() / 1000;
-    online = true;
-    checkUploads();
+    const snapshot = await r.json();
+    if (!pollAgain) {
+      S = snapshot;
+      skew = S.now - Date.now() / 1000;
+      online = true;
+      checkUploads();
+    }
   } catch (e) {
     online = false;
   }
   polling = false;
+  if (pollAgain) { pollAgain = false; return poll(); }
   render();
   pollTimer = setTimeout(poll, 1500);
 }
 
 document.addEventListener("click", async (ev) => {
   const b = ev.target.closest("[data-act]");
-  if (!b || b.disabled) return;
+  if (!b || b.disabled || b.getAttribute("aria-busy") === "true") return;
   const act = b.dataset.act;
   if (act === "theme") return setTheme(b.dataset.v);
   if (act === "settings") return openSettings();
@@ -1620,9 +1660,16 @@ document.addEventListener("click", async (ev) => {
   b.setAttribute("aria-busy", "true");
   try {
     if (act === "move") await post(`/api/jobs/${b.dataset.id}/move`, {where: b.dataset.v});
+    if (act === "wrapped-copy") {
+      const copy = await post(`/api/jobs/${b.dataset.id}/wrapped-copy`, {});
+      $("q-wait").scrollTop = 0;
+      toast(`Job #${copy.job_id} is first in the queue with the wrapper. Job #${b.dataset.id} stays in History.`);
+    }
+    if (act === "remove-wrapped-copy") { await post(`/api/jobs/${b.dataset.id}/remove-wrapped-copy`, {}); toast(`Removed copy #${b.dataset.id}. The original result is unchanged.`); }
+    if (act === "reveal-wrapped") await post(`/api/jobs/${b.dataset.id}/reveal-wrapped`, {});
     if (act === "retry") { await post(`/api/jobs/${b.dataset.id}/retry`, {}); toast(`Job #${b.dataset.id} is back in the queue, first in line`); }
     if (act === "run") { await post("/api/worker/start", {}); toast("Started: the pipeline is working through the queue"); }
-    if (act === "stop-after") { const on = b.dataset.v === "on"; await post("/api/worker/stop-after", {on}); toast(on ? "It will stop once this run has finished and been sent" : "It will carry on after this run"); }
+    if (act === "stop-after") { const on = b.dataset.v === "on"; await post("/api/worker/stop-after", {on}); toast(on ? "It will stop once this run has finished" : "It will carry on after this run"); }
     if (act === "estop-yes") { toast("Stopping now…"); const r = await post("/api/worker/emergency-stop", {}); confirmStop = false; toast((r.jobs_stopped || []).length ? `Stopped. Job #${r.jobs_stopped[0]} is in History: Retry puts it first in line` : "Stopped"); }
     if (act === "del-yes") { await post("/api/models/delete", {engine: b.dataset.engine, id: b.dataset.id}); confirmDel = null; toast("Deleted " + b.dataset.id); }
   } catch (e) {
@@ -1642,7 +1689,29 @@ document.addEventListener("change", (ev) => {   // Celebrate uploads: ticked, it
 });
 // Browsers start sound only after a click or key press: any one wakes it, so the next fanfare plays.
 for (const t of ["pointerdown", "keydown"]) document.addEventListener(t, () => { if (cheerOn()) cheerAudio(); }, {passive: true});
+
+async function saveWrapper(box) {
+  const id = Number(box.dataset.wrapper), enabled = box.checked;
+  if (wrapperChanges.has(id)) { box.checked = wrapperChanges.get(id); return; }
+  wrapperChanges.set(id, enabled);
+  render();
+  try {
+    await post(`/api/jobs/${id}/wrapper`, {enabled});
+    const job = (S.waiting || []).find((j) => j.id === id);
+    if (job) job.intelligence_wrapper = enabled;
+    toast(enabled ? `Job #${id} will use the wrapper and stay on this Mac.` : `Wrapper off for job #${id}. Its usual upload settings apply.`);
+  } catch (e) {
+    box.checked = !enabled;
+    toast(e.message);
+  } finally {
+    wrapperChanges.delete(id);
+    render();   // the saved state also restores the checkbox if the worker has already taken this job
+    poll();
+  }
+}
+
 document.addEventListener("change", async (ev) => {
+  if (ev.target.matches("input[data-wrapper]")) return saveWrapper(ev.target);
   const n = ev.target.closest("input[data-acct]");   // an account's name, in Settings: saved when it's changed
   if (n) {
     const label = n.value.trim();

@@ -14,6 +14,7 @@ PROJECT = Path(__file__).resolve().parent.parent
 # Where the pipeline keeps its own records: the outbox (bundles waiting for upload), logs, the ledger.
 DATA = Path(os.environ.get("MWP_DATA", PROJECT / "data")).resolve()
 OUTBOX = DATA / "outbox"
+WRAPPED_RUNS = DATA / "wrapped-runs"   # private experiments, never in the upload queue
 LOGS = DATA / "logs"
 LEDGER = DATA / "ledger.jsonl"
 CANARY_DIR = DATA / "canary"

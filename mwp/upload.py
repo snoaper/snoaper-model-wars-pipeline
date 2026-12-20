@@ -202,15 +202,25 @@ def _same(local, remote, path="record"):
     return [] if local == remote else [f"{path} differs on the site"]
 
 
+def _local_trial(bundle, record):
+    """Keep trials private even if a bundle was copied to the outbox or selected by hand."""
+    job, wrapper = record.get("job"), record.get("wrapper")
+    return (record.get("intelligence_wrapper") or (isinstance(job, dict) and job.get("intelligence_wrapper"))
+            or (isinstance(wrapper, dict) and wrapper.get("local_only"))
+            or config.WRAPPED_RUNS.resolve() in bundle.resolve().parents)
+
+
 def publish(bundle, delete_after=True, log=print):
     """Upload one bundle, read it back, list it if it's a site round's prompt, and delete the local copy once
     everything matches. Returns the ledger entry."""
+    record = json.loads((bundle / "run.json").read_text())
+    if _local_trial(bundle, record):
+        raise UploadError("Intelligence wrapper trials stay on this Mac and cannot be uploaded")
     ok, why = configured()
     if not ok:
         raise UploadError(why)
     s = settings()
     s["token"] = _token(s)
-    record = json.loads((bundle / "run.json").read_text())
     run_id = record["run_id"]
     base = "/" + urllib.parse.quote(run_id, safe="")
     if not (record.get("validation") or {}).get("passed"):
@@ -440,7 +450,7 @@ def pending():
     for d in sorted(p for p in config.OUTBOX.iterdir() if p.is_dir()) if config.OUTBOX.exists() else []:
         try:
             r = json.loads((d / "run.json").read_text())
-            if r.get("validation", {}).get("passed") and r.get("status") == "complete":
+            if not _local_trial(d, r) and r.get("validation", {}).get("passed") and r.get("status") == "complete":
                 out.append(d)
         except (FileNotFoundError, ValueError):
             pass

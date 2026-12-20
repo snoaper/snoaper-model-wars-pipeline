@@ -7,6 +7,7 @@ effort actually sent, the tools offered, and the usage the engine reported.
 import hashlib
 import http.server
 import json
+import re
 import socketserver
 import threading
 import time
@@ -17,6 +18,16 @@ ALLOWED = {("POST", "/v1/responses"), ("GET", "/v1/models")}
 # Tools an engine would run itself, outside the sandbox (Ollama can web-search when its cloud features are on).
 ENGINE_SIDE_TOOLS = {"web_search", "web_search_preview", "web_fetch", "file_search", "code_interpreter",
                      "image_generation", "computer_use_preview", "mcp"}
+
+
+def is_loopback(api):
+    """Local trials require a direct connection to an engine listening on this Mac."""
+    return bool(re.fullmatch(r"https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?/?", api, re.I))
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
 
 
 def _usage_from_stream(raw):
@@ -41,11 +52,15 @@ def _usage_from_stream(raw):
 
 
 class EngineProxy:
-    def __init__(self, upstream, port, model_id, log_path, first_body_path, max_reply_tokens=None):
+    def __init__(self, upstream, port, model_id, log_path, first_body_path, max_reply_tokens=None, local_only=False):
         """max_reply_tokens: the run's context window. A reply that grows past it can no longer see the start of its
         own instructions (Ollama drops the oldest part and keeps going, so it can run for ever): it's cut off there,
         and runaway says so, for the runner to stop the run."""
         self.upstream = upstream.rstrip("/")
+        if local_only and not is_loopback(upstream):
+            raise ValueError("The intelligence wrapper requires a loopback engine address")
+        # A system-wide HTTP proxy or a redirect must not receive the trial's prompts or files.
+        self._direct = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect()) if local_only else None
         self.max_reply_tokens = max_reply_tokens
         self.runaway = None
         self.port = port
@@ -119,7 +134,8 @@ class EngineProxy:
                 req = urllib.request.Request(proxy.upstream + self.path, data=body or None, method=self.command,
                                              headers=headers)
                 try:
-                    up = urllib.request.urlopen(req, timeout=7200)
+                    open_request = proxy._direct.open if proxy._direct else urllib.request.urlopen
+                    up = open_request(req, timeout=7200)
                     status, up_headers = up.status, up.getheaders()
                 except urllib.error.HTTPError as e:
                     up, status, up_headers = e, e.code, list(e.headers.items())
@@ -127,6 +143,9 @@ class EngineProxy:
                     rec.update({"status": 502, "error": str(e), "t_end": time.time()})
                     proxy._save(rec)
                     return self._reject(502, f"engine unreachable: {e}")
+                if proxy._direct and 300 <= status < 400:
+                    up.close()
+                    return self._reject(502, "local trials cannot follow an engine redirect")
                 self.send_response(status)
                 for k, v in up_headers:
                     if k.lower() not in ("transfer-encoding", "content-length", "connection"):
@@ -233,12 +252,12 @@ class EngineProxy:
                 "speed_lowest": min(seen) if seen else None, "speed_highest": max(seen) if seen else None,
                 "streaming": bool(active), "requests": len(done)}
 
-    def summary(self):
-        """Totals over every successful /v1/responses call."""
+    def summary(self, start=0):
+        """Totals over successful /v1/responses calls, optionally from one pass's first record."""
         tot = {"requests": 0, "input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0,
                "reasoning_output_tokens": 0, "failed_requests": 0}
         efforts, models, tools = set(), set(), set()
-        for r in self.records:
+        for r in self.records[start:]:
             if r.get("path") != "/v1/responses":
                 continue
             efforts.add(r.get("effort"))

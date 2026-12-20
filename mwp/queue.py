@@ -1,4 +1,4 @@
-"""The job queue: one job is one model, one prompt and one effort level.
+"""The job queue: one job is one model, one prompt, one effort level and an optional intelligence wrapper.
 
 A job keeps a copy of the exact prompt text it was queued with, so editing a prompt file later doesn't change a
 job that's waiting. Every change of state is also written to the events table, with the reason.
@@ -24,6 +24,7 @@ from . import config
 DB = config.DATA / "queue.db"
 READY = ("queued", "waiting")
 OPEN = ("queued", "waiting", "running")
+WRAPPER_HELP = "the intelligence wrapper is only available for local rounds, excluding pipeline tests"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -54,7 +55,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     context INTEGER,
     worker_pid INTEGER,
     started_at TEXT,
-    finished_at TEXT
+    finished_at TEXT,
+    released TEXT,
+    intelligence_wrapper INTEGER NOT NULL DEFAULT 0,
+    wrapper_of INTEGER
 );
 CREATE TABLE IF NOT EXISTS events (
     job_id INTEGER,
@@ -74,11 +78,22 @@ def connect():
     db = sqlite3.connect(DB, timeout=30)
     db.row_factory = sqlite3.Row
     db.executescript(SCHEMA)
-    cols = {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}
-    if "context" not in cols:
-        db.execute("ALTER TABLE jobs ADD COLUMN context INTEGER")  # per-job context window, in tokens (19 Dec 2026)
-    if "released" not in cols:
-        db.execute("ALTER TABLE jobs ADD COLUMN released TEXT")    # the model's release date, set by discovery (19 Dec 2026)
+    upgrades = {"context": "INTEGER", "released": "TEXT", "intelligence_wrapper": "INTEGER NOT NULL DEFAULT 0",
+                "wrapper_of": "INTEGER"}
+    if not upgrades.keys() <= {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}:
+        # A dashboard and a worker can open the same old queue together. Check again under the write lock.
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            cols = {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}
+            for name, kind in upgrades.items():
+                if name not in cols:
+                    db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
+    # A worker left running across an update would ignore the new column and publish the job as usual.
+    # Only a wrapper-aware worker performs both state changes in start(), in a single transaction.
+    db.execute("""CREATE TRIGGER IF NOT EXISTS require_wrapper_worker BEFORE UPDATE OF status ON jobs
+                  WHEN NEW.status = 'running' AND NEW.intelligence_wrapper = 1
+                       AND OLD.status NOT IN ('claiming_wrapper', 'running')
+                  BEGIN SELECT RAISE(ABORT, 'Restart the worker to run intelligence wrapper trials'); END""")
     return db
 
 
@@ -87,39 +102,137 @@ def _event(db, job_id, event, detail=None):
                (job_id, now_iso(), event, detail if detail is None or isinstance(detail, str) else json.dumps(detail)))
 
 
+def can_wrap(job):
+    """Keep the extra turns on a single local model. Discovery's smoke tests always run normally."""
+    return job["engine"] in ("auto", "ollama", "exo") and job["prompt_kind"] != "test"
+
+
+def _duplicate(db, job, wrapped, again=False, skip_id=0):
+    """The two modes may be compared on the same task. --again allows another finished run in one mode."""
+    same = db.execute(
+        "SELECT id, status FROM jobs WHERE model = ? AND engine = ? AND effort = ? AND prompt_sha256 = ?"
+        " AND intelligence_wrapper = ? AND id != ? AND status NOT IN ('cancelled', 'failed', 'blocked')"
+        " AND (? = 0 OR status IN ('queued', 'waiting', 'running', 'held')) ORDER BY id DESC LIMIT 1",
+        (job["model"], job["engine"], job["effort"], job["prompt_sha256"], wrapped, skip_id, again)).fetchone()
+    if same:
+        mode = "with" if wrapped else "without"
+        return f"job #{same['id']} is already {same['status']} for this model, prompt version and effort {mode} the wrapper"
+
+
+def _enqueue(db, job, wrapped, again=False, wrapper_of=None):
+    why = _duplicate(db, job, wrapped, again)
+    if why:
+        return None, why
+    priority = job["priority"]
+    if wrapper_of is not None:  # Put the trial first without renumbering other jobs.
+        priority = db.execute("SELECT COALESCE(MAX(priority), 0) + 1 FROM jobs"
+                              " WHERE status IN ('queued', 'waiting')").fetchone()[0]
+    cur = db.execute(
+        "INSERT INTO jobs (created_at, source, model, engine, effort, timeout_min, priority, prompt_id, prompt_kind,"
+        " prompt_file, prompt_sha256, prompt_text, status, context, released, intelligence_wrapper, wrapper_of)"
+        " VALUES (:now, :source, :model, :engine, :effort, :timeout_min, :priority, :prompt_id, :prompt_kind,"
+        " :prompt_file, :prompt_sha256, :prompt_text, 'queued', :context, :released, :intelligence_wrapper, :wrapper_of)",
+        dict(job, now=now_iso(), priority=priority, intelligence_wrapper=wrapped, wrapper_of=wrapper_of))
+    _event(db, cur.lastrowid, "queued", job["source"])
+    if wrapped:
+        _event(db, cur.lastrowid, "intelligence wrapper", f"on for a copy of job #{wrapper_of}" if wrapper_of else "on")
+    return cur.lastrowid, None
+
+
 def add(model, prompt_path, effort, engine="auto", timeout_min=config.DEFAULT_TIMEOUT_MIN, priority=0,
-        source="by hand", again=False, context=None, released=None):
+        source="by hand", again=False, context=None, released=None, intelligence_wrapper=False):
     """Queue one job. Returns (job id, None), or (None, reason) when an identical job is already queued or done."""
     from .run import load_prompt
     text = Path(prompt_path).read_text()
     meta, _ = load_prompt(prompt_path)
-    sha = hashlib.sha256(text.encode()).hexdigest()
+    job = dict(model=model, engine=engine, effort=effort, timeout_min=timeout_min, source=source, priority=priority,
+               prompt_id=meta["id"], prompt_kind=meta.get("kind", "benchmark"), prompt_file=str(prompt_path),
+               prompt_text=text, prompt_sha256=hashlib.sha256(text.encode()).hexdigest(), context=context, released=released)
+    if not isinstance(intelligence_wrapper, bool):
+        return None, "intelligence_wrapper must be true or false"
+    if intelligence_wrapper:
+        from . import models
+        if not can_wrap(job):
+            return None, WRAPPER_HELP
+        if models.checker()(job):
+            return None, "the model is switched off in Models"
     with connect() as db:
-        same = db.execute("SELECT id, status FROM jobs WHERE model = ? AND engine = ? AND effort = ? AND prompt_sha256 = ?"
-                          " AND status NOT IN ('cancelled', 'failed', 'blocked') ORDER BY id DESC",
-                          (model, engine, effort, sha)).fetchone()
-        if same and (same["status"] in OPEN or same["status"] == "held" or not again):
-            return None, f"job #{same['id']} is already {same['status']} for this model, prompt version and effort"
-        cur = db.execute(
-            "INSERT INTO jobs (created_at, source, model, engine, effort, timeout_min, priority, prompt_id, prompt_kind,"
-            " prompt_file, prompt_sha256, prompt_text, status, context, released)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
-            (now_iso(), source, model, engine, effort, timeout_min, priority, meta["id"], meta.get("kind", "benchmark"),
-             str(prompt_path), sha, text, context, released))
-        _event(db, cur.lastrowid, "queued", source)
-        return cur.lastrowid, None
+        db.execute("BEGIN IMMEDIATE")
+        return _enqueue(db, job, intelligence_wrapper, again)
+
+
+def _job(db, job_id):
+    if type(job_id) is int and 0 < job_id < 2**63:
+        return db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+
+
+def set_intelligence_wrapper(job_id, enabled):
+    """Change this job alone. A running job has already committed to a mode."""
+    from . import models
+    if not isinstance(enabled, bool):
+        return None, "enabled must be true or false"
+    switched_off = models.checker()
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        job = _job(db, job_id)
+        if not job or job["status"] not in READY:
+            return None, f"job #{job_id} isn't waiting, so its wrapper can't change"
+        if not can_wrap(job):
+            return None, WRAPPER_HELP
+        if switched_off(job):
+            return None, "the model is switched off in Models"
+        if bool(job["intelligence_wrapper"]) == enabled:
+            return job_id, None
+        if job["wrapper_of"] is not None:
+            return None, "remove the wrapped copy to keep only the original run"
+        # A previous completed run must not prevent undoing the choice on an explicit --again job.
+        why = _duplicate(db, job, enabled, again=True)
+        if why:
+            return None, why
+        db.execute("UPDATE jobs SET intelligence_wrapper = ? WHERE id = ?", (enabled, job_id))
+        _event(db, job_id, "intelligence wrapper", "on" if enabled else "off")
+        return job_id, None
+
+
+def queue_wrapped_copy(job_id):
+    """Try a completed round with the wrapper, using the original saved prompt and leaving History intact."""
+    from . import models
+    switched_off = models.checker()
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        job = _job(db, job_id)
+        if not job or job["status"] != "done" or job["intelligence_wrapper"]:
+            return None, "choose a finished job that ran without the intelligence wrapper"
+        if not can_wrap(job):
+            return None, WRAPPER_HELP
+        if switched_off(job):
+            return None, "the model is switched off in Models"
+        return _enqueue(db, job, True, wrapper_of=job_id)
+
+
+def wrapped_copies():
+    """Original job id -> trial id for History."""
+    with connect() as db:
+        return dict(db.execute("SELECT wrapper_of, id FROM jobs WHERE wrapper_of IS NOT NULL AND intelligence_wrapper = 1"
+                               " AND status IN ('queued', 'waiting', 'running', 'done', 'held', 'stopped')"))
+
+
+def cancel_wrapped_copy(job_id):
+    """Remove only a pending trial made from History, never its original."""
+    return cancel(job_id, wrapped_copy_only=True)
 
 
 def refresh_prompt(prompt_path):
     """A prompt file changed (a site round's new wording or starter files): jobs of it that haven't started yet take
-    the new version, so they run what the site now asks and can be listed. Runs already made are left as they were.
+    the new version, so they run what the site now asks and can be listed. Finished runs and their comparison copies
+    keep the original prompt.
     Returns the job ids changed."""
     text = Path(prompt_path).read_text()
     sha = hashlib.sha256(text.encode()).hexdigest()
     with connect() as db:
         ids = [r["id"] for r in db.execute(
-            "SELECT id FROM jobs WHERE prompt_file = ? AND status IN ('queued', 'waiting', 'blocked', 'held')"
-            " AND prompt_sha256 != ?", (str(prompt_path), sha))]
+            "SELECT id FROM jobs WHERE prompt_file = ? AND wrapper_of IS NULL"
+            " AND status IN ('queued', 'waiting', 'blocked', 'held') AND prompt_sha256 != ?", (str(prompt_path), sha))]
         for i in ids:
             db.execute("UPDATE jobs SET prompt_text = ?, prompt_sha256 = ? WHERE id = ?", (text, sha, i))
             _event(db, i, "prompt updated", "the round's prompt changed on the site; this job now runs the new one")
@@ -174,10 +287,15 @@ def move(job_id, where, skip=None):
 
 def set_context(job_id, tokens):
     """Choose a waiting job's context window, in tokens."""
-    job = get(job_id)
-    if not job or job["status"] not in READY:
-        return None, f"job #{job_id} isn't waiting, so its context can't change"
-    update(job_id, event="context", note=str(tokens), context=int(tokens))
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        job = _job(db, job_id)
+        if not job or job["status"] not in READY:
+            return None, f"job #{job_id} isn't waiting, so its context can't change"
+        if job["wrapper_of"] is not None:
+            return None, "A wrapped copy keeps the original job's context"
+        db.execute("UPDATE jobs SET context = ? WHERE id = ?", (int(tokens), job_id))
+        _event(db, job_id, "context", str(tokens))
     return job_id, None
 
 
@@ -197,10 +315,15 @@ def update(job_id, event=None, note=None, **fields):
 
 
 def start(job_id, pid):
+    """Claim a job, returning its attempt number or None if it left the queue during preflight."""
     with connect() as db:
-        db.execute("UPDATE jobs SET status = 'running', attempts = attempts + 1, worker_pid = ?, started_at = ?,"
-                   " detail = NULL, run_id = NULL, run_dir = NULL, bundle = NULL, result = NULL, upload = NULL"
-                   " WHERE id = ?", (pid, now_iso(), job_id))
+        db.execute("UPDATE jobs SET status = 'claiming_wrapper' WHERE id = ? AND intelligence_wrapper = 1"
+                   " AND status IN ('queued', 'waiting')", (job_id,))
+        cur = db.execute("UPDATE jobs SET status = 'running', attempts = attempts + 1, worker_pid = ?, started_at = ?,"
+                         " detail = NULL, run_id = NULL, run_dir = NULL, bundle = NULL, result = NULL, upload = NULL"
+                         " WHERE id = ? AND status IN ('queued', 'waiting', 'claiming_wrapper')", (pid, now_iso(), job_id))
+        if not cur.rowcount:
+            return None
         _event(db, job_id, "started")
         return db.execute("SELECT attempts FROM jobs WHERE id = ?", (job_id,)).fetchone()["attempts"]
 
@@ -209,9 +332,21 @@ def wait(job_id, reason):
     """Its turn came but it couldn't run yet. Only a change of reason is written to the events table."""
     with connect() as db:
         row = db.execute("SELECT detail FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        db.execute("UPDATE jobs SET status = 'waiting', detail = ? WHERE id = ?", (reason, job_id))
-        if not row or row["detail"] != reason:
+        cur = db.execute("UPDATE jobs SET status = 'waiting', detail = ? WHERE id = ? AND status != 'cancelled'",
+                         (reason, job_id))
+        if cur.rowcount and (not row or row["detail"] != reason):
             _event(db, job_id, "waiting", reason)
+
+
+def block_if_waiting(job_id, reason):
+    """Mark a failed preflight only if the job is still waiting when the check returns."""
+    with connect() as db:
+        cur = db.execute("UPDATE jobs SET status = 'blocked', detail = ?, finished_at = ?"
+                         " WHERE id = ? AND status IN ('queued', 'waiting')", (reason, now_iso(), job_id))
+        if not cur.rowcount:
+            return False
+        _event(db, job_id, "blocked", reason)
+        return True
 
 
 def finish(job_id, status, detail=None, **fields):
@@ -231,30 +366,46 @@ def fail_or_retry(job_id, detail, retry_after_s=600):
 
 
 def retry(job_id, top=False):
-    """Put a finished job back in the queue with fresh attempts and its round's current wording (the prompt file as it
-    is now, not the copy it last ran). top=True puts it first in line, as the dashboard's Retry button does."""
-    job = get(job_id)
-    if not job:
-        return None, f"there is no job #{job_id}"
-    if job["status"] in OPEN:
-        return None, f"job #{job_id} is already {job['status']}"
-    update(job_id, event="retry", note=f"was {job['status']}", status="queued", detail=None, attempts=0,
-           not_before=0, run_id=None, run_dir=None, bundle=None, result=None, upload=None)
-    if job["prompt_file"] and Path(job["prompt_file"]).is_file():
+    """Put a finished job back in the queue with fresh attempts. A comparison keeps the original wording.
+    Other jobs take the current prompt. top=True puts it first in line, as the dashboard's Retry button does."""
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        job = _job(db, job_id)
+        if not job:
+            return None, f"there is no job #{job_id}"
+        if job["status"] in OPEN:
+            return None, f"job #{job_id} is already {job['status']}"
+        if job["intelligence_wrapper"]:
+            # A second trial could have been queued from the original's History row since this one failed.
+            why = _duplicate(db, job, True, again=True, skip_id=job_id)
+            if why:
+                return None, why
+        db.execute("UPDATE jobs SET status = 'queued', detail = NULL, attempts = 0, not_before = 0, run_id = NULL,"
+                   " run_dir = NULL, bundle = NULL, result = NULL, upload = NULL WHERE id = ?", (job_id,))
+        _event(db, job_id, "retry", f"was {job['status']}")
+    if job["wrapper_of"] is None and job["prompt_file"] and Path(job["prompt_file"]).is_file():
         refresh_prompt(job["prompt_file"])   # run what the round asks now, not the wording it last ran with
     if top:
         move(job_id, "top")
     return job_id, None
 
 
-def cancel(job_id):
-    job = get(job_id)
-    if not job:
-        return None, f"there is no job #{job_id}"
-    if job["status"] not in ("queued", "waiting", "blocked"):
-        return None, f"job #{job_id} is {job['status']}; only queued, waiting or blocked jobs can be removed"
-    finish(job_id, "cancelled", "removed from the queue")
-    return job_id, None
+def cancel(job_id, wrapped_copy_only=False):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        job = _job(db, job_id)
+        if not job:
+            return None, f"there is no job #{job_id}"
+        if wrapped_copy_only and (job["status"] not in READY or job["wrapper_of"] is None
+                                  or not job["intelligence_wrapper"]):
+            return None, f"job #{job_id} isn't a waiting wrapped copy"
+        if job["status"] not in ("queued", "waiting", "blocked"):
+            return None, f"job #{job_id} is {job['status']}; only queued, waiting or blocked jobs can be removed"
+        reason = "removed from the queue"
+        db.execute("UPDATE jobs SET status = 'cancelled', detail = ?, finished_at = ? WHERE id = ?",
+                   (reason, now_iso(), job_id))
+        _event(db, job_id, "cancelled", reason)
+        return job_id, None
 
 
 def counts():
