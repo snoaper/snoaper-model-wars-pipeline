@@ -4,6 +4,8 @@ The pipeline behind the local-model results on [Model Wars](https://snoaper.uk/m
 against AI models on a Mac, measures each run, and publishes the result with its full record. It's open source so
 anyone can see exactly how a result was made, or run the same test themselves and compare.
 
+New here? Start with the [two-minute introduction](docs/INTRODUCTION.md).
+
 ## How it works
 
 The pipeline runs every morning at 06:00, or when you press Start on the dashboard. First it looks for new models:
