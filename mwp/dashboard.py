@@ -200,6 +200,10 @@ def frontier_view():
     """The ChatGPT, Claude and Google sign-ins: whether each is signed in (checked at most every 20 seconds) and any
     sign-in under way. No secret is ever included."""
     from . import frontier
+    with _cache_lock:
+        hit = _cache.get("frontier")
+        if hit and any((frontier.session(p) or {}).get("ended", 0) >= hit[0] for p in frontier.PROVIDERS):
+            _cache.pop("frontier", None)   # a sign-in ended since the last check: check again, or it would look undone
     st = cached("frontier", 20, lambda: {p: frontier.status(p) for p in frontier.PROVIDERS})
     if "error" in st:
         return {}

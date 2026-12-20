@@ -191,6 +191,8 @@ def session(provider):
 
 
 def _set(provider, **kw):
+    if kw.get("state") in ("done", "failed", "cancelled"):
+        kw["ended"] = time.time()   # the dashboard checks the sign-in again after this, not its 20-second-old answer
     with _lock:
         _sessions[provider].update(kw)
 
