@@ -864,9 +864,11 @@ def backfill(log=print):
                 continue
             if r.get("path") != "/v1/responses" or not r.get("usage"):
                 continue
+            # From the raw timings, not the logged rate: logs from before 20 December 2026 timed a reply only to its
+            # last streamed piece, which overstated the speed. Now: output tokens from the first piece to the end.
             out = r["usage"].get("output_tokens") or 0
-            span = (r.get("t_last_delta") or 0) - (r.get("t_first_delta") or 0)
-            rate = r.get("generation_tokens_per_s") or (round(out / span, 1) if out >= 20 and span >= 1 else None)
+            span = (r.get("t_end") or 0) - (r.get("t_first_delta") or r.get("t_end") or 0)
+            rate = round(out / span, 1) if out >= 20 and span >= 1 else None
             if rate:
                 rates.append(rate)
         with open(config.LEDGER, "a") as f:

@@ -188,5 +188,18 @@ src = (ROOT / "mwp" / "proxy.py").read_text()
 check("a finished reply's speed runs to the end of the reply, not its last streamed piece",
       'span = rec["t_end"] - rec.get("t_first_delta", rec["t_end"])' in src)
 
+import json  # noqa: E402
+rid = "20261219-120000-ollama-speed-test-model-high"
+(config.DATA / "outbox" / rid).mkdir(parents=True, exist_ok=True)
+(config.DATA / "outbox" / rid / "requests.jsonl").write_text(json.dumps(
+    {"path": "/v1/responses", "status": 200, "usage": {"output_tokens": 1000}, "deltas": 30, "t_first_delta": 100.0,
+     "t_last_delta": 101.0, "t_end": 110.0, "generation_tokens_per_s": 1000.0}) + "\n")
+with open(config.LEDGER, "a") as fh:
+    fh.write(json.dumps({"event": "facts", "run_id": rid, "kind": "benchmark", "status": "complete"}) + "\n")
+dashboard.backfill(log=lambda *a: None)
+got = [l for l in dashboard.read_ledger() if l.get("event") == "figures" and l["run_id"] == rid]
+check("a speed worked out afterwards uses the reply's whole time, not the rate an older log recorded",
+      got and got[-1]["speed"] == {"lowest": 100.0, "highest": 100.0}, got)
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
