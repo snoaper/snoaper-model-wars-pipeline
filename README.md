@@ -146,6 +146,20 @@ list price, as with local models, and says no API money was spent. Before anythi
 files are checked for a sign-in: if one turns up, the run fails, those files are deleted and nothing is sent. The
 upload checks again. When a plan's usage limit is reached, the job and the rest of that plan's jobs wait until it
 resets; if the provider refuses the sign-in, they wait and the dashboard asks you to sign in again.
+
+**Usage in Settings.** Each signed-in account shows what its plan has used and has left, and the tokens the
+pipeline's runs used on it today, in the last 7 days and in all:
+
+- **ChatGPT**: the plan, each usage window (share used, share left, when it resets) and the credit balance, read
+  from Codex when Settings opens (kept five minutes; **Refresh** reads it again).
+- **Claude**: the weekly window for all models, and any limit the model that ran has to itself. Claude Code
+  reports these during each Claude run, so they're as of the last one: the pipeline's run-only sign-in can't read
+  Anthropic's usage page.
+- **Google**: Antigravity's own quota report, once signed in.
+- **Hugging Face**: the account, its plan, and the token's name and access. Hugging Face doesn't let a token read
+  its credit balance, so there's a link to the billing page.
+
+Nothing secret is shown: no sign-in, token or account id.
 - **Prompts, apps, schedule.** Where the round prompts come from (snoaper.uk's, so your results compare with ours),
   where Codex, exo and Ollama are installed, the daily start time and the model folder limit.
 

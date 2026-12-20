@@ -210,6 +210,13 @@ def frontier_view():
     return {p: dict(st[p], session=frontier.session(p)) for p in frontier.PROVIDERS}
 
 
+def usage_view(fresh=False):
+    """Each signed-in account's usage and what it has left, and the tokens the pipeline's runs used on it."""
+    from . import keychain, usage
+    signed = {p: bool(f.get("signed_in")) for p, f in frontier_view().items()}
+    return usage.view(signed, keychain.has(keychain.HF_SERVICE, keychain.HF_ACCOUNT), fresh=fresh)
+
+
 def frontier_action(provider, what, body):
     from . import frontier
     if provider not in frontier.PROVIDERS:
@@ -222,6 +229,8 @@ def frontier_action(provider, what, body):
         ok, why = frontier.cancel(provider)
     else:
         ok, why = frontier.sign_out(provider)
+        from . import usage
+        usage.forget(provider)
     with _cache_lock:
         _cache.pop("frontier", None)
     return (True, settings_view()) if ok else (False, why)
@@ -1000,6 +1009,9 @@ def act(path, body):
     m = re.fullmatch(r"/api/settings/(upload|hf)-token", path)
     if m:
         ok, out = token_action(m.group(1), body)
+        if m.group(1) == "hf":
+            from . import usage
+            usage.forget("huggingface")   # the account it reads may have changed
         return (200, out) if ok else (400, {"error": out})
     if path == "/api/models/switch":
         try:
@@ -1064,6 +1076,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/settings":
             try:
                 return self._send(200, settings_view())
+            except Exception as e:
+                return self._send(500, {"error": f"{type(e).__name__}: {e}"})
+        if path == "/api/usage":
+            try:
+                return self._send(200, usage_view(fresh="fresh=1" in self.path))
             except Exception as e:
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
         if path == "/api/models":

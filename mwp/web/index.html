@@ -229,6 +229,15 @@ dialog.sdlg::backdrop{background:rgba(8,12,20,.55)}
 .stok{display:flex;flex-wrap:wrap;gap:8px;width:100%}
 .frsign{display:flex;flex-direction:column;align-items:flex-start;gap:8px;width:100%}
 .stok input{flex:1 1 260px}
+.usage{display:flex;flex-direction:column;gap:8px;margin-top:6px;padding:10px 12px;border-radius:10px;background:var(--tile)}
+.uwin{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:baseline}
+.uwin .ubar{grid-column:1/-1;height:6px;border-radius:3px;background:var(--empty);overflow:hidden}
+.uwin .ubar i{display:block;height:100%;border-radius:3px;background:var(--accent)}
+.uwin .ubar i.hi{background:#d97706}.uwin .ubar i.full{background:#dc2626}
+.uwin strong{font-size:13px;font-weight:600}.uwin .num{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.ufoot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px}
+.ufoot button.plain{min-height:32px;padding:0 10px;font-size:12.5px}
+.utok{font-variant-numeric:tabular-nums}
 .fpbox{width:100%;display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--tile)}
 .fpbox .mono{word-break:break-all}
 .serr{color:var(--red);font-size:13px;font-weight:600}
@@ -821,6 +830,7 @@ function render() {
 // ---------- Settings ----------
 // Saved on this Mac in data/settings.json. Tokens go straight into the Keychain: the page never gets one back.
 let SET = null, PUB = null, pubTimer = null, setMode = {up: null, hf: null}, newFingerprint = null;
+let USAGE = null, usageBusy = false;   // each signed-in account's usage, read after Settings opens
 const FIELDS = ["machine", "prompts_from", "upload_endpoint", "upload_catalog", "site_page", "codex", "exo_app", "ollama_app", "model_folder_limit_gb", "daily_at"];
 
 // ---------- Models: every model the pipeline is working on, each with an on/off switch ----------
@@ -936,6 +946,7 @@ async function openSettings() {
   const first = d.querySelector('input[name="publish"]:checked');
   if (first) first.focus();
   if (SET.settings.publish === "cloudflare") loadPub(false);
+  loadUsage(false);
 }
 
 function sfield(k, label, hint, type, extra) {
@@ -986,7 +997,8 @@ function frontierRows() {
       : f.installed ? `<button type="button" class="plain" data-sact="fr-sign-in" data-p="${p}">Sign in</button>` : "";
     let row = `<div class="srow"><div><strong>${esc(f.name)} <span class="muted" style="font-weight:500">(${esc(f.cli)})</span></strong>
       <span class="note">${esc(f.note)}</span>
-      <span class="small">${chip}${f.detail && !busy ? " · " + esc(f.detail) : ""}</span></div>
+      <span class="small">${chip}${f.detail && !busy ? " · " + esc(f.detail) : ""}</span>
+      ${f.signed_in && !busy ? usageBlock(p) : ""}</div>
       <div class="sbtns">${btn}</div>`;
     if (s && (busy || s.state === "failed")) {
       row += `<div class="frsign"><span class="small" role="status">${esc(s.message || "")}</span>`;
@@ -1017,7 +1029,9 @@ async function frontierPoll() {
           document.querySelectorAll('[id^="fr-code-"]').forEach(i => { keep[i.id] = i.value; });
           redrawSignins();
           for (const [id, v] of Object.entries(keep)) { const i = $(id); if (i) i.value = v; }
-          for (const f of Object.values(SET.frontier || {})) if (f.session && f.session.state === "done") toast(f.session.message);
+          let signedIn = false;
+          for (const f of Object.values(SET.frontier || {})) if (f.session && f.session.state === "done") { toast(f.session.message); signedIn = true; }
+          if (signedIn) loadUsage(true);
         }
       }
     } catch (e) { /* try again on the next tick */ }
@@ -1025,11 +1039,69 @@ async function frontierPoll() {
   }, 2000);
 }
 
+// ---------- Usage: what each signed-in plan has used and has left ----------
+
+async function loadUsage(fresh) {
+  if (usageBusy) return;
+  usageBusy = true;
+  if (fresh || !USAGE) { USAGE = Object.assign({}, USAGE, {_loading: true}); redrawSignins(); }
+  try {
+    const r = await fetch("/api/usage" + (fresh ? "?fresh=1" : ""), {cache: "no-store"});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    USAGE = await r.json();
+  } catch (e) { USAGE = {_error: "Couldn't read the usage: " + e.message}; }
+  usageBusy = false;
+  if ($("settings").open) redrawSignins();
+}
+const whenShort = (s) => new Date(s * 1000).toLocaleString("en-GB", {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+function agoShort(s) {
+  const m = Math.round((Date.now() / 1000 - s) / 60);
+  return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : whenShort(s);
+}
+const tok = (n) => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M" : n >= 1e4 ? Math.round(n / 1e3) + "k" : num(n);
+function usageWindow(w) {
+  const used = w.used_pct == null ? null : Math.max(0, Math.min(100, Number(w.used_pct)));
+  const full = w.status === "rejected" || used >= 100;
+  const cls = full ? "full" : used >= 80 ? "hi" : "";
+  const fig = used == null ? (full ? "Limit reached" : "–") : full ? "Limit reached" : `${Math.round(used)}% used · ${Math.round(100 - used)}% left`;
+  return `<div class="uwin"><strong>${esc(w.name)}</strong><span class="num">${esc(fig)}</span>
+    ${used == null ? "" : `<div class="ubar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(used)}" aria-label="${esc(w.name)}: ${Math.round(used)}% used"><i class="${cls}" style="width:${used}%"></i></div>`}
+    ${w.resets_at ? `<span class="small" style="grid-column:1/-1">Resets ${esc(whenShort(w.resets_at))}</span>` : ""}</div>`;
+}
+function usageBlock(p) {
+  if (!USAGE) return "";
+  const refresh = `<button type="button" class="plain" data-sact="usage-refresh" ${usageBusy ? "disabled" : ""}>${usageBusy ? "Reading …" : "Refresh"}</button>`;
+  if (USAGE._error) return `<div class="usage"><div class="ufoot"><span class="small">${esc(USAGE._error)}</span>${refresh}</div></div>`;
+  const u = USAGE[p];
+  if (!u) return USAGE._loading ? `<div class="usage"><span class="small" role="status">Reading the usage …</span></div>` : "";
+  let h = "";
+  if (u.error) h += `<span class="small">Couldn't read the usage: ${esc(u.error)}</span>`;
+  if (p === "huggingface") {
+    if (!u.error) {
+      h += `<span class="small">Account <strong class="t2">${esc(u.account || "–")}</strong> · ${esc(u.plan || "")} plan${u.token && u.token.name ? ` · token “${esc(u.token.name)}”` : ""}${u.token && u.token.permission ? `, ${esc(u.token.permission)} access` : ""}</span>
+        <span class="small">Hugging Face doesn't let a token read its credit balance: <a href="https://huggingface.co/settings/billing" target="_blank" rel="noopener noreferrer">see usage and credits on Hugging Face</a>. The pipeline uses the token only to download models.</span>`;
+    }
+  } else {
+    if (u.plan) h += `<span class="small">${esc(u.plan)} plan${u.limit_reached ? ` · <span class="chip c-red">Limit reached</span>` : ""}</span>`;
+    h += (u.windows || []).map(usageWindow).join("");
+    if (u.credits) h += `<span class="small">Credits left: <strong class="t2 utok">${u.credits.unlimited ? "unlimited" : esc(num(u.credits.balance))}</strong></span>`;
+    if (u.extra_usage) h += `<span class="small">Extra usage: ${esc(u.extra_usage)}</span>`;
+    if ((u.lines || []).length) h += `<pre class="small mono" style="margin:0;white-space:pre-wrap">${esc(u.lines.join("\n"))}</pre>`;
+    if (u.note) h += `<span class="small">${esc(u.note)}</span>`;
+    const t = u.tokens_used;
+    if (t) h += `<span class="small utok">Pipeline runs used <strong class="t2">${esc(tok(t.today.tokens))}</strong> tokens today (${t.today.runs} ${t.today.runs === 1 ? "run" : "runs"}) · <strong class="t2">${esc(tok(t.week.tokens))}</strong> in 7 days · <strong class="t2">${esc(tok(t.all.tokens))}</strong> in all</span>`;
+  }
+  const asOf = u.as_of ? `${p === "claude" ? "From the last Claude run, " : "Read "}${esc(agoShort(u.as_of))}` : "";
+  h += `<div class="ufoot"><span class="small">${asOf}</span>${p === "claude" ? "" : refresh}</div>`;
+  return `<div class="usage" aria-label="${esc(p === "huggingface" ? "Hugging Face account" : "Usage")}">${h}</div>`;
+}
+
 function signins() {
   const h = SET.hf_token;
   let hf = `<div class="srow"><div><strong>Hugging Face token <span class="muted" style="font-weight:500">(optional)</span></strong>
       <span class="note">Only for models that need a Hugging Face account to download. exo gets it when the pipeline starts exo.</span>
-      <span class="small">${h.set ? `<span class="chip c-green">Set</span>${h.set_at ? " · " + esc(h.set_at.slice(0, 10)) : ""}` : `<span class="chip c-grey">Not set</span>`}</span></div>
+      <span class="small">${h.set ? `<span class="chip c-green">Set</span>${h.set_at ? " · " + esc(h.set_at.slice(0, 10)) : ""}` : `<span class="chip c-grey">Not set</span>`}</span>
+      ${h.set ? usageBlock("huggingface") : ""}</div>
     <div class="sbtns">${setMode.hf === "own" ? "" : `<button type="button" class="plain" data-sact="hf-own">${h.set ? "Replace" : "Add token"}</button>${h.set ? `<button type="button" class="del" data-sact="hf-remove">Remove</button>` : ""}`}</div>`;
   if (setMode.hf === "own") hf += `<div class="stok"><label class="sr" for="tok-hf">Hugging Face token</label><input id="tok-hf" type="password" autocomplete="off" spellcheck="false" placeholder="hf_…">
       <button type="button" class="plain" data-sact="hf-save">Save token</button><button type="button" class="plain" data-sact="hf-cancel">Cancel</button></div>`;
@@ -1211,6 +1283,7 @@ $("settings").addEventListener("click", async (ev) => {
   const a = b.dataset.sact, err = $("set-err");
   if (err) err.textContent = "";
   if (a === "close") { $("settings").close(); return; }
+  if (a === "usage-refresh") { loadUsage(true); return; }
   if (a === "setup-prompt") {
     const said = $("pub-copied");
     try {
@@ -1252,7 +1325,7 @@ $("settings").addEventListener("click", async (ev) => {
       const i = $("tok-up"); const r = await post("/api/settings/upload-token", {token: i.value}); i.value = "";
       SET = r; newFingerprint = r.fingerprint; setMode.up = null;
     }
-    if (a === "hf-save") { const i = $("tok-hf"); SET = await post("/api/settings/hf-token", {token: i.value}); i.value = ""; setMode.hf = null; toast("Hugging Face token saved in the Keychain"); }
+    if (a === "hf-save") { const i = $("tok-hf"); SET = await post("/api/settings/hf-token", {token: i.value}); i.value = ""; setMode.hf = null; toast("Hugging Face token saved in the Keychain"); loadUsage(true); }
     if (a === "hf-remove") { SET = await post("/api/settings/hf-token", {remove: true}); toast("Hugging Face token removed"); }
     if (a.startsWith("fr-")) {
       const p = b.dataset.p, what = a.slice(3), body = {};
@@ -1268,7 +1341,7 @@ $("settings").addEventListener("click", async (ev) => {
   } catch (e) { if (err) err.textContent = e.message; }
   finally { b.removeAttribute("aria-busy"); }
 });
-$("settings").addEventListener("close", () => { clearTimeout(pubTimer); const i = document.querySelectorAll("#settings input[type=password]"); i.forEach((x) => { x.value = ""; }); setMode = {up: null, hf: null}; newFingerprint = null; const g = document.querySelector('[data-act="settings"]'); if (g) g.focus(); });
+$("settings").addEventListener("close", () => { clearTimeout(pubTimer); const i = document.querySelectorAll("#settings input[type=password]"); i.forEach((x) => { x.value = ""; }); setMode = {up: null, hf: null}; newFingerprint = null; USAGE = null; const g = document.querySelector('[data-act="settings"]'); if (g) g.focus(); });
 
 let pollTimer = null, polling = false;
 async function poll() {

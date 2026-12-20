@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, frontier, sandbox
+from . import config, frontier, sandbox, usage
 
 TOOLS = "Bash,Read,Write,Edit,Glob,Grep"
 
@@ -195,6 +195,11 @@ def run(run_dir, prompt_text, model_id, effort, gate_port, timeout_s, events_pat
             if kind == "system" and ev.get("subtype") == "init":
                 result["init"] = {k: ev.get(k) for k in ("model", "tools", "mcp_servers", "permissionMode",
                                                          "apiKeySource", "claude_code_version", "effort")}
+            elif kind == "rate_limit_event":
+                try:
+                    usage.note_claude(ev.get("rate_limit_info"), model=model_id)   # the plan's limits, for Settings
+                except OSError:
+                    pass
             elif kind == "result":
                 result["result_event"] = ev
                 t_done[0] = t
