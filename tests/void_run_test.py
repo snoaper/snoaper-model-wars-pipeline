@@ -142,6 +142,27 @@ rows = dashboard.history({}, [])
 row = next((h for h in rows if h["job_id"] == other), None)
 check("a job void three times shows as Void, with Retry", row and row["chip"] == "Void" and row["can_retry"], row)
 
+# --- a new model's test that failed on one engine and passed on its other build: settled, no Retry
+smoke = ROOT / "prompts" / "smoke-counter.md"
+t1, _ = queue.add("mlx-community/Glimmer-Test-4bit", str(smoke), "high", engine="exo", source="discovery test: glimmer-test")
+queue.finish(t1, "failed", 'exo 1.0.71 can\'t run Glimmer: its runner stops. Its Ollama build needs Ollama 0.40.25; '
+             'this Mac has 0.40.24. Nothing was sent', result="failed")
+t3, _ = queue.add("mlx-community/Other-Test-4bit", str(smoke), "high", engine="exo", source="discovery test: other-test")
+queue.finish(t3, "held", "total tokens is not above zero")
+row = next((h for h in dashboard.history({}, []) if h["job_id"] == t1), None)
+check("a failed test with no later pass stays Failed, with Retry", row and row["chip"] == "Failed" and row["can_retry"], row)
+t2, _ = queue.add("glimmer-test:30b-nvfp4", str(smoke), "high", engine="ollama", source="discovery test: glimmer-test")
+queue.finish(t2, "done", "complete; not uploaded (pipeline test)", upload="not uploaded (pipeline test)")
+rows = dashboard.history({}, [])
+row = next((h for h in rows if h["job_id"] == t1), None)
+check("once its Ollama build passes, the failed test says so", row and row["chip"] == "Passed on Ollama"
+      and row["tone"] == "green" and f"job #{t2}" in row["note"], row)
+check("...without the Ollama version that's no longer true", row and "0.40.24" not in row["note"]
+      and "can't run Glimmer" in row["note"], row and row["note"])
+check("...and no Retry", row and row["can_retry"] is False)
+row3 = next((h for h in rows if h["job_id"] == t3), None)
+check("another model's test isn't touched", row3 and row3["chip"] == "Held" and row3["can_retry"], row3)
+
 # --- the runner's own use of it (the part that went wrong at first: inside run_job, `quiet` is the quiet check it
 # was given, so run_job must reach the watch only through these module-level helpers)
 import ast  # noqa: E402

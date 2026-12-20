@@ -707,6 +707,13 @@ def history(titles, ledger):
             return "Test", "grey"
         return "Done", "grey"
 
+    # A new model's test that failed on one engine, then passed with its other build (discovery tries exo first, then
+    # Ollama): the failure is settled, so it says where the model passed and offers no Retry.
+    passed_tests = {}
+    for j in queue.jobs(("done",), limit=5000):   # newest first: the latest pass per model
+        if j["prompt_kind"] == "test" and (j["source"] or "").startswith("discovery test:"):
+            passed_tests.setdefault(j["source"], j)
+
     for j in queue.jobs(("done", "failed", "held", "blocked", "stopped"), limit=60):
         v = job_view(j, titles)
         run_id = j["run_id"]
@@ -722,13 +729,21 @@ def history(titles, ledger):
             chip, tone = {"failed": ("Failed", "red"), "held": ("Held", "amber"), "blocked": ("Blocked", "amber"),
                           "stopped": ("Stopped", "grey")}[j["status"]]
             note = j["detail"]
+        later = passed_tests.get(j["source"]) if j["status"] != "done" and j["prompt_kind"] == "test" else None
+        settled = bool(later and later["id"] > j["id"])
+        if settled:
+            name = ENGINE_NAMES.get(later["engine"], later["engine"])
+            before = re.sub(r"\s*Its Ollama build needs Ollama [\d.]+; this Mac has [\d.]+\.?", "", j["detail"] or "")
+            chip, tone = f"Passed on {name}", "green"
+            note = (f"Tested again on {name} (job #{later['id']}), which passed: its rounds run on {name}. "
+                    f"This first test, on {ENGINE_NAMES.get(j['engine'], j['engine'])}: {before}").strip()
         out.append({
             "job_id": j["id"], "run_id": run_id, "when": when(j["finished_at"]), "t": sort_key(j["finished_at"]),
             "title": _title(receipt, f),
             "model": v["model"], "effort": v["effort"], "context_label": v["context_label"], "engine": v["engine"],
             "round_title": v["round_title"], "chip": chip, "tone": tone, "note": note,
             "play_url": (receipt or {}).get("play_url"),
-            "can_retry": j["status"] in ("failed", "held", "blocked", "stopped"),
+            "can_retry": j["status"] in ("failed", "held", "blocked", "stopped") and not settled,
             "tokens": (f.get("tokens") or {}).get("total"), "cost_usd": f.get("cost_usd"),
             "figures": six(run_id, f) if run_id else None,
         })
@@ -774,6 +789,9 @@ def _title(receipt, facts):
     """The build's own title (a game's name), from the upload receipt."""
     r = receipt or {}
     return r.get("title") or (r.get("listed") or {}).get("title") or facts.get("title")
+
+
+ENGINE_NAMES = {"ollama": "Ollama", "exo": "exo", "chatgpt": "ChatGPT", "claude": "Claude", "google": "Google"}
 
 
 def priced_later(ledger):
