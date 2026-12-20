@@ -142,6 +142,39 @@ rows = dashboard.history({}, [])
 row = next((h for h in rows if h["job_id"] == other), None)
 check("a job void three times shows as Void, with Retry", row and row["chip"] == "Void" and row["can_retry"], row)
 
+# --- the runner's own use of it (the part that went wrong at first: inside run_job, `quiet` is the quiet check it
+# was given, so run_job must reach the watch only through these module-level helpers)
+import ast  # noqa: E402
+from mwp import run  # noqa: E402
+tree = ast.parse((ROOT / "mwp" / "run.py").read_text())
+fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "run_job")
+bad = [n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
+       and n.value.id == "quiet"]
+check("run_job never uses the quiet module by name (its quiet parameter hides it)", not bad, bad)
+w = run.start_watch(hosted=False)
+check("a local run gets a watch, and it starts", isinstance(w, quiet.RunWatch) and w._thread is not None)
+s2 = w.stop()
+check("...and stops with a summary", "void" in s2 and s2["looks"] >= 0, s2)
+check("a hosted run gets none", run.start_watch(hosted=True) is None)
+rec = {}
+void_sum = dict(s2, void=True, disturbed_seconds=150, by=[{"what": "Blender on the CPU", "seconds": 150}])
+st = run.apply_disturbance(rec, "complete", None, void_sum, "benchmark")
+check("a disturbed run is recorded as void, with what it would have been", st[0] == "void"
+      and rec["status_before_void"] == {"status": "complete", "detail": None} and rec["disturbance"]["applies"], (st, rec))
+rec = {}
+check("an undisturbed run keeps its outcome", run.apply_disturbance(rec, "complete", None, dict(s2, void=False),
+                                                                    "benchmark") == ("complete", None)
+      and rec["disturbance"]["void"] is False)
+check("a hosted run (no watch) keeps its outcome", run.apply_disturbance({}, "failed", "x", None, "benchmark") == ("failed", "x"))
+check("a pipeline test is never void", run.apply_disturbance({}, "complete", None, dict(void_sum), "test")[0] == "complete")
+config.save_settings({**config.settings(), "only_when_quiet": False}) if hasattr(config, "save_settings") else None
+if hasattr(config, "save_settings"):
+    rec = {}
+    check("with the quiet rule off, a disturbance is recorded but doesn't void the run",
+          run.apply_disturbance(rec, "complete", None, dict(void_sum), "benchmark")[0] == "complete"
+          and rec["disturbance"]["applies"] is False)
+    config.save_settings({**config.settings(), "only_when_quiet": True})
+
 # --- generation speed
 p = EngineProxy("http://127.0.0.1:9/v1", 0, "m", TMP / "r.jsonl", TMP / "f.json")
 p.records = [{"path": "/v1/responses", "usage": {"input_tokens": 1000, "output_tokens": 89}, "deltas": 9,

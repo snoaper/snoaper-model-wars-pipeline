@@ -117,6 +117,26 @@ DELIVERY = ("Deliver the finished work so it can be put online as it is: a self-
             "it linked by relative paths. No build step, no external requests, no paid services.")
 
 
+def start_watch(hosted):
+    """Start watching for other work on the Mac while a local run builds (quiet.RunWatch); None for a hosted run.
+    (Module-level on purpose: inside run_job, `quiet` is the machine-quiet check it was given, not this module.)"""
+    return None if hosted else quiet.RunWatch().start()
+
+
+def apply_disturbance(record, status, detail, disturbance, prompt_kind):
+    """Other work on the Mac slowed the run, so its timings don't stand: it's void, whatever its outcome, and the
+    worker redoes it. Only while "Only run when this Mac has the GPU to itself" is on: with it off, runs start whatever
+    else is going on, so a disturbance is recorded but doesn't void the run. Returns the (status, detail) to record."""
+    if disturbance is None:
+        return status, detail
+    disturbance["applies"] = bool(config.settings().get("only_when_quiet", True)) and prompt_kind != "test"
+    record["disturbance"] = disturbance
+    if disturbance["void"] and disturbance["applies"]:
+        record["status_before_void"] = {"status": status, "detail": detail}
+        return "void", quiet.void_reason(disturbance)
+    return status, detail
+
+
 def run_limit_min(timeout_min):
     """The run's total time limit: the standard limit, or the job's own when that's shorter."""
     return min(timeout_min, config.RUN_TIME_LIMIT_MIN) if timeout_min else config.RUN_TIME_LIMIT_MIN
@@ -285,8 +305,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                 raise RunBlocked("the isolation self-test failed; see isolation.checks in run.json")
             log(f"isolation self-test passed ({len(checks)} checks). Running "
                 f"{'Claude Code' if eng.NAME == 'claude' else 'Codex'} at effort '{effort}' …")
-            if not hosted:
-                watch = quiet.RunWatch().start()
+            watch = start_watch(hosted)
             live.step("building", sandbox_checks=len(checks), building_started=time.time())
             live.watch(counter or proxy, eng.NAME, model.get("storage_gb"),
                        None if eng.NAME == "claude"   # Claude Code gives Anthropic's price when the run ends
@@ -402,15 +421,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             status, detail = "failed", ("a sign-in token turned up in " + ", ".join(sorted({l["file"] for l in leaks}))
                                         + "; those files were deleted and nothing was sent")
             files, made = [], []
-        if disturbance is not None:
-            # Other work on the Mac slowed the run, so its timings don't stand: it's void, whatever its outcome, and
-            # the worker redoes it. Only while "Only run when this Mac has the GPU to itself" is on: with it off,
-            # runs start whatever else is going on, so a disturbance is recorded but doesn't void the run.
-            disturbance["applies"] = bool(config.settings().get("only_when_quiet", True)) and prompt_kind != "test"
-            record["disturbance"] = disturbance
-            if disturbance["void"] and disturbance["applies"]:
-                record["status_before_void"] = {"status": status, "detail": detail}
-                status, detail = "void", quiet.void_reason(disturbance)
+        status, detail = apply_disturbance(record, status, detail, disturbance, prompt_kind)
         zip_info = package.make_zip(workspace, bundle / "source.zip", files) if files else None
         entry_file = package.entry_page([f["path"] for f in files])
 
