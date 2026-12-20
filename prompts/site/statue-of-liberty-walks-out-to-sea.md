@@ -1,6 +1,6 @@
 ---
 id: site-statue-of-liberty-walks-out-to-sea
-category: digital-twin
+category: video
 title: Statue of Liberty Walks Out to Sea (Blender)
 round: statue-of-liberty-walks-out-to-sea
 wrapper: none
