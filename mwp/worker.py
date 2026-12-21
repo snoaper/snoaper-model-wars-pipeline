@@ -652,6 +652,9 @@ def hold_local(jobs):
     """While local models are paused in Settings, their rounds wait (with the reason shown in Queue) and only the
     frontier ones are worked on. Once nothing else is left, the worker stops as for an empty queue."""
     if not queue.local_paused():
+        if any(j["detail"] == queue.LOCAL_OFF for j in jobs):
+            queue.unwait(queue.LOCAL_OFF)   # switched back on: drop the old reason
+            return queue.ready()
         return jobs
     for j in jobs:
         if queue.local(j):

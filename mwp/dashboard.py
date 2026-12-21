@@ -367,6 +367,8 @@ def save_settings(body):
     if after["upload_on"] and not (after["upload_endpoint"] and after["upload_catalog"]):
         return False, "To turn uploading on, fill in the upload address and the site catalog"
     config.save_settings(ch)
+    if ch.get("local_runs_on") is True:
+        queue.unwait(queue.LOCAL_OFF)   # Queue stops saying local rounds are paused at once, worker running or not
     if ch.get("daily_at") and ch["daily_at"] != before["daily_at"] and schedule_info().get("installed"):
         from . import schedule
         h, m = (int(x) for x in ch["daily_at"].split(":"))
@@ -707,6 +709,10 @@ def wrapped_job_zip(j):
     return None
 
 
+# History sends every finished run (up to this many), so its search box can find old ones too.
+HISTORY_MAX = 1000
+
+
 def history(titles, ledger):
     receipts = {l["run_id"]: l for l in ledger if l.get("event") == "uploaded"}
     facts = {l["run_id"]: l for l in ledger if l.get("event") == "facts"}
@@ -766,7 +772,7 @@ def history(titles, ledger):
     copies = queue.wrapped_copies()
     wrap_on = queue.wrapper_on()   # the Settings switch: off hides Queue with wrapper
     switched_off = models.checker()
-    for j in queue.jobs(("done", "failed", "held", "blocked", "stopped"), limit=60):
+    for j in queue.jobs(("done", "failed", "held", "blocked", "stopped"), limit=HISTORY_MAX):
         v = job_view(j, titles)
         run_id = j["run_id"]
         seen.add(run_id)
@@ -860,7 +866,7 @@ def history(titles, ledger):
             "figures": six(run_id, f),
         })
     out.sort(key=lambda h: -h["t"])
-    return out[:60]
+    return out[:HISTORY_MAX]
 
 
 def _title(receipt, facts):

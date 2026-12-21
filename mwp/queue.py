@@ -362,6 +362,17 @@ def wait(job_id, reason):
             _event(db, job_id, "waiting", reason)
 
 
+def unwait(reason):
+    """A reason that no longer holds (local runs switched back on): the jobs waiting for it go back to plain queued,
+    so Queue stops saying they wait for it. Returns the job ids."""
+    with connect() as db:
+        ids = [r["id"] for r in db.execute("SELECT id FROM jobs WHERE status = 'waiting' AND detail = ?", (reason,))]
+        for i in ids:
+            db.execute("UPDATE jobs SET status = 'queued', detail = NULL WHERE id = ? AND status = 'waiting'", (i,))
+            _event(db, i, "ready", "no longer waiting: " + reason)
+    return ids
+
+
 def block_if_waiting(job_id, reason):
     """Mark a failed preflight only if the job is still waiting when the check returns."""
     with connect() as db:

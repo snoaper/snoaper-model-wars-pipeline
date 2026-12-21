@@ -290,6 +290,10 @@ python3 tests/queue_search_test.py
 ```
 
 ```bash
+python3 tests/history_search_test.py
+```
+
+```bash
 python3 tests/exo_sharding_test.py
 ```
 

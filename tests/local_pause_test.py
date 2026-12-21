@@ -62,6 +62,14 @@ check("off, frontier rounds done: nothing left for the worker", worker.hold_loca
 dashboard.save_settings({"local_runs_on": True})
 ready = worker.hold_local(queue.ready())
 check("on again: the local rounds are back", {j["id"] for j in ready} == {jobs["ollama"], jobs["exo"], jobs["auto"]})
+check("on again: Queue no longer says they're paused",
+      all(queue.get(jobs[e])["detail"] != queue.LOCAL_OFF and queue.get(jobs[e])["status"] == "queued"
+          for e in ("ollama", "exo", "auto")))
+# A note left from before (say, the switch was turned on by hand in settings.json): the worker drops it too.
+queue.wait(jobs["ollama"], queue.LOCAL_OFF)
+ready = worker.hold_local(queue.ready())
+check("a stale paused note: the worker clears it and still runs the round",
+      jobs["ollama"] in {j["id"] for j in ready} and queue.get(jobs["ollama"])["detail"] is None)
 check("on again: settings.json keeps no entry for the default", "local_runs_on" not in
       (config.SETTINGS_FILE.read_text() if config.SETTINGS_FILE.exists() else ""))
 

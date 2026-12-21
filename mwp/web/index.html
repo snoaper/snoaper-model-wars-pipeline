@@ -112,7 +112,7 @@ h1{font-size:26px;font-weight:700;letter-spacing:-0.01em}
 .qbar{display:block;height:5px;border-radius:3px;background:var(--empty);overflow:hidden}.qbar span{display:block;height:100%;background:var(--amber)}
 #q-wait{list-style:none;margin:0;padding:0;height:900px;flex:0 0 auto;display:flex;flex-direction:column;gap:12px}
 .empty{font-size:13.5px;color:var(--muted);padding:12px 2px;line-height:1.5}
-.job[hidden]{display:none}
+.job[hidden],.he[hidden]{display:none}
 .qfind{display:flex;flex-direction:column;gap:5px}
 .qfind input{width:100%;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:500 14px Inter,system-ui,sans-serif}
 .qfind input::placeholder{color:var(--muted)}
@@ -369,6 +369,12 @@ li.job.joboff{opacity:.62}
     <div class="col-r">
       <section class="panel" aria-labelledby="up-h">
         <div class="ph"><h2 id="up-h">History</h2><span class="aside" id="up-aside"></span></div>
+        <div class="qfind hfind" role="search">
+          <label class="sr" for="h-find">Search History</label>
+          <input id="h-find" type="search" placeholder="Search History" autocomplete="off" spellcheck="false" aria-describedby="h-find-how">
+          <span id="h-find-how" class="small">The Queue search's rules: a box shows if it has any of the words, and * stands for any letters. It searches every finished run, not just the newest.</span>
+        </div>
+        <p id="h-none" class="empty" hidden aria-live="polite"></p>
         <div id="hist-list" class="scroller" role="region" aria-label="History entries" tabindex="0"></div>
         <p class="small">Queue with wrapper adds a separate local trial and keeps the original result. Listed runs get a card on the Model Wars page. Stored runs play on their own site. Retry puts a failed run first in the queue.</p>
       </section>
@@ -523,6 +529,27 @@ function filterQueue() {
   const none = $("q-none");
   none.hidden = !(re && !shown && boxes.length);
   none.textContent = none.hidden ? "" : `No box in the queue has ${queueWords(q)}.`;
+}
+// History's search: the same rules as the Queue's, over every finished run's box.
+let hfSig = null;
+function filterHistory() {
+  const q = $("h-find").value, re = queueMatcher(q);
+  const sig = q + "\u0000" + last["hist-list"];
+  if (sig !== hfSig) {
+    hfSig = sig;
+    const boxes = [...$("hist-list").querySelectorAll("article.he")];
+    let shown = 0;
+    for (const b of boxes) {
+      const hit = !re || re.test(boxText(b));
+      b.hidden = !hit;
+      if (hit) shown++;
+    }
+    const none = $("h-none");
+    none.hidden = !(re && !shown && boxes.length);
+    none.textContent = none.hidden ? "" : `No run in History has ${queueWords(q)}.`;
+    filterHistory.aside = re ? `${shown} of ${boxes.length} match` : null;
+  }
+  put("up-aside", filterHistory.aside || `local, sent to ${esc(siteHost())} or failed`);
 }
 function queueWords(q) {
   const w = q.trim().split(/\s+/).map((x) => `“${x}”`);
@@ -1000,9 +1027,9 @@ function render() {
   put("arena", arena());
   put("folder", folder());
   put("hist-list", historyList());
+  filterHistory();
   put("disc", discovery());
   put("life", lifetime());
-  put("up-aside", `local, sent to ${esc(siteHost())} or failed`);
 }
 
 // ---------- Settings ----------
@@ -1752,6 +1779,14 @@ $("q-find").addEventListener("keydown", (ev) => {   // Esc empties the search fi
   ev.target.value = "";
   $("q-wait").scrollTop = 0;
   filterQueue();
+});
+$("h-find").addEventListener("input", () => { $("hist-list").scrollTop = 0; filterHistory(); });
+$("h-find").addEventListener("keydown", (ev) => {   // Esc empties the search first, as in the Queue
+  if (ev.key !== "Escape" || !ev.target.value) return;
+  ev.preventDefault(); ev.stopPropagation();
+  ev.target.value = "";
+  $("hist-list").scrollTop = 0;
+  filterHistory();
 });
 setInterval(render, 1000);
 poll();
