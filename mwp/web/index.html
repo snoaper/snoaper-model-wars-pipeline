@@ -728,7 +728,7 @@ function waitingList() {
   }).join("");
 }
 
-const STEP_LABEL = {loaded: "Model loaded", sandbox: "Sandbox", building: "Building", checks: "Checks", wipe: "Wipe", upload: "Upload", listed: "Listed"};
+const STEP_LABEL = {loaded: "Model loaded", sandbox: "Sandbox", building: "Building", checks: "Checks", upload: "Upload", listed: "Listed", wipe: "Wipe"};
 function steps() {
   const a = S.arena;
   if (!a) return `<div class="ph"><h2 id="steps-h">Steps</h2><span class="aside">no job running</span></div>`;
@@ -738,12 +738,17 @@ function steps() {
   const cur = ended ? a.reached : a.step;
   const at = list.indexOf(cur === "setup" ? "loaded" : cur);
   const out = a.outcome;
+  const marks = a.marks || {};
+  // The wipe is the last step (21 December): a run that got there did everything before it, but the steps in
+  // marks, which it didn't take (Not sent, Not listed, Local only).
+  const wipeLast = list[list.length - 1] === "wipe" && cur === "wipe";
   let doneCount = 0;
   const items = list.map((s, i) => {
     let cls = "", label = STEP_LABEL[s] || s;
     if (s === "sandbox" && a.sandbox_checks) label = `Sandbox ${a.sandbox_checks}/${a.sandbox_checks}`;
-    if (!ended) cls = i < at ? "d" : i === at ? "c" : "";
-    else if (out === "listed" || out === "local") cls = "d";
+    if (marks[s] && (ended || i < at)) { cls = marks[s][0] || ""; label = marks[s][1] || label; }
+    else if (!ended) cls = i < at ? "d" : i === at ? "c" : "";
+    else if (wipeLast || out === "listed" || out === "local") cls = "d";
     else if (out === "stored") { cls = s === "listed" ? "" : "d"; if (s === "listed") label = "Not listed"; }
     else if (out === "failed" || out === "not sent") { cls = i <= at ? "d" : i === at + 1 ? "x" : ""; if (i === at + 1) label = "Not sent"; }
     else { cls = i < at ? "d" : i === at ? "x" : ""; }

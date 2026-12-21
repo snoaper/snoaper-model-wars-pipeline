@@ -15,8 +15,9 @@ from . import config
 
 PATH = config.DATA / "live.json"
 # Setup (the run folder, a clean engine) takes about a second and counts as part of loading the model (decided
-# 19 December), so the strip has 7 steps.
-STEPS = ["loaded", "sandbox", "building", "checks", "wipe", "upload", "listed"]
+# 19 December), so the strip has 7 steps. The wipe is last: a run is listed, then deleted (decided 21 December).
+# A step a run doesn't take (a run that isn't sent) is in "marks": {step: [class, label]}.
+STEPS = ["loaded", "sandbox", "building", "checks", "upload", "listed", "wipe"]
 EVERY_S = 2.0
 
 _state = {}

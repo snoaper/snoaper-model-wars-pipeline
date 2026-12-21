@@ -25,9 +25,10 @@ job in the queue (one model, one prompt, one effort level), it:
 4. **Builds.** The model gets the round's prompt plus fixed delivery rules, and builds a self-contained `index.html`.
 5. **Checks the run.** The record must be complete, Codex's token counts must match the engine's, the first request
    must show no cached input, and every file must match its hash.
-6. **Wipes** the sandbox, the caches and the loaded model.
-7. **Uploads** the build and its record to snoaper.uk, reads everything back to check it, and only then deletes the
-   local copy. This is plain code: there's no AI in it and no approval step.
+6. **Uploads** the build and its record to snoaper.uk, reads everything back to check it, and lists it. This is plain
+   code: there's no AI in it and no approval step.
+7. **Wipes** last: the sandbox, the caches, the loaded model and the local copy. If the upload didn't finish, the
+   local copy stays in the outbox and is sent on the next worker run; a run that isn't sent is wiped after its checks.
 
 A run that fails, stalls for 20 minutes with no activity, or reaches its 3-hour limit, is never published. It's recorded with the reason, and
 the pipeline moves on to the next job. A local run that other work on the Mac slowed down is void: nothing is sent,

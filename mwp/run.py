@@ -9,7 +9,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import blender, claude_code, codex, config, followup, intelligence, listing, live, package, pricing, quiet, sandbox, slicer, telemetry
+from . import blender, claude_code, codex, config, followup, intelligence, listing, live, package, pricing, quiet, sandbox, telemetry
 from .egress import EgressGate
 from .engines import EngineError, route
 from .package import scan_for_sign_ins
@@ -198,7 +198,7 @@ def compose_prompt(task, workspace, isolation_block=True, inputs=()):
     middle = f"{block}\n\n" if block else ""
     staged = (f"The supplied starter files are already in your workspace: {', '.join(inputs)}. Build on them there.\n\n"
               if inputs else "")
-    tools = "\n\n".join(n for n in (blender.note(task), slicer.note(task)) if n)
+    tools = blender.note(task)
     tools = f"{tools}\n\n" if tools else ""
     return (f"{task}\n\n{middle}Your assigned workspace is: {workspace}\n\n{staged}{tools}{DELIVERY}\n\n"
             "Begin now. When finished, report the paths of all files you created.\n")
@@ -247,10 +247,12 @@ def preflight(model_id, effort, engine="auto", log=print, context=None, intellig
 
 def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEFAULT_TIMEOUT_MIN, force=False,
             log=print, job=None, quiet=None, on_start=None, prompt_source=None, context=None, intelligence_wrapper=False,
-            follow_up=None):
+            follow_up=None, wipe_last=False):
     """Run one job. job and quiet (the machine-quiet check) are recorded when the worker runs it; on_start(run_id,
     run_dir, bundle) lets the worker note where the run lives, so an interrupted run can be cleaned up.
-    follow_up (followup.fetch_original): the first run this one follows up, whose files it starts from."""
+    follow_up (followup.fetch_original): the first run this one follows up, whose files it starts from.
+    wipe_last (the worker): a run that will be sent isn't wiped here; the worker uploads and lists it, then calls
+    wipe_after_upload, so the wipe is the run's last step."""
     config.ensure_dirs()
     timeout_min = run_limit_min(timeout_min)
     prompt_meta, task = load_prompt(prompt_path)
@@ -581,7 +583,8 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             record["follow_up"] = {"of_run": first.get("run_id"), "of_job": (follow_up.get("job") or {}).get("id"),
                                    "asked_for": prompt_meta.get("asked_for"),
                                    "first_run": followup.part(first),
-                                   "first_run_files_sha256": (first.get("build") or {}).get("zip", {}).get("sha256")}
+                                   "first_run_files_sha256": (first.get("build") or {}).get("zip", {}).get("sha256"),
+                                   "replaces_follow_ups": list(follow_up.get("replaces") or [])}
             record["combined"] = followup.combine(first, record)
         if hosted:
             record["isolation"]["network_note"] = (
@@ -605,8 +608,20 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         problems = package.validate(record, bundle) if ran else []
         record["validation"] = {"passed": ran and not problems, "problems": problems, "checked_at": iso(time.time())}
         package.write_json(bundle / "run.json", record)
-        if not ran or not problems:
-            live.step("wipe")
+        sent_next = (ran and not problems and record.get("status") == "complete" and prompt_kind != "test"
+                     and not intelligence_wrapper)
+        if wipe_last and sent_next:
+            # The wipe is the run's last step (decided 21 December 2026): the worker uploads it and lists it first,
+            # then wipe_after_upload unloads the model and deletes the sandbox and the local copy.
+            record["purge"] = {"done": False, "after_upload": True, "sandbox": str(run_root),
+                               "note": "the wipe comes last, after the upload and the listing"}
+            _AFTER_UPLOAD[run_id] = (run_root, eng)
+            package.write_json(bundle / "run.json", record)
+        elif not ran or not problems:
+            # Nothing is sent after this (or, from `mw run`, it waits in the outbox), so the wipe is now.
+            live.step("wipe", marks={"upload": ["", "Local only"] if intelligence_wrapper
+                                     else ["", "In the outbox"] if sent_next else ["x", "Not sent"],
+                                     "listed": ["", None]})
             record["purge"] = purge(run_root, eng)
             package.write_json(bundle / "run.json", record)
         else:
@@ -751,12 +766,39 @@ def ledger_facts(record):
             **({"account": record["account"]} if record.get("account") else {})}
 
 
+_AFTER_UPLOAD = {}   # run id -> (sandbox, engine): runs whose wipe waits for their upload and listing
+
+
+def wipe_after_upload(run_id, bundle, keep_bundle=False):
+    """The last step of a run that was sent: unload the model, delete the sandbox, and delete the local copy (the
+    bundle and any review copy of the build), once it's uploaded and listed (or stored). keep_bundle: the upload didn't
+    finish, so the bundle stays in the outbox to be sent on the next worker run. Writes a ledger line; returns it."""
+    run_root, eng = _AFTER_UPLOAD.pop(run_id, (None, None))
+    if run_root is not None:
+        out = purge(run_root, eng)
+    else:
+        out = {"done": False, "reason": "this worker didn't run it, so it has no sandbox or model to wipe"}
+    bundle = Path(bundle)
+    review = config.DATA / "previews" / bundle.name
+    if keep_bundle:
+        out["local_copy_kept"] = "the upload didn't finish, so it waits in the outbox"
+    else:
+        shutil.rmtree(bundle, ignore_errors=True)
+        shutil.rmtree(review, ignore_errors=True)
+        out["local_copy_deleted"] = not bundle.exists() and not review.exists()
+        out["done"] = out["done"] and out["local_copy_deleted"]
+    entry = {"event": "wiped", "run_id": run_id, **out}
+    with open(config.LEDGER, "a") as f:
+        f.write(json.dumps(entry, default=str) + "\n")
+    return entry
+
+
 def purge(run_dir, eng):
     """Delete the run's sandbox (workspace, Codex config and memory databases, temp files), unload the model and
     clear the engine's caches."""
     out = {"done": False}
     try:
-        out["unload"] = eng.unload_all()
+        out["unload"] = eng.unload_all() if eng is not None else None
         out["model_unloaded"] = True
     except Exception as e:
         out["model_unloaded"] = False

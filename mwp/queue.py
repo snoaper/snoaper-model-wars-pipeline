@@ -239,9 +239,10 @@ def queue_wrapped_copy(job_id):
         return _enqueue(db, job, True, wrapper_of=job_id)
 
 
-def add_follow_up(job_id, prompt_path):
+def add_follow_up(job_id, prompt_path, redo=False):
     """Queue a follow-up of a finished run (followup.py): the same model, engine and effort, sent its own files back
-    with the follow-up prompt. It goes first in line. Returns (job id, None) or (None, reason)."""
+    with the follow-up prompt. It goes first in line. redo: the same follow-up again, after one that finished (its
+    card is replaced when the redo is listed). Returns (job id, None) or (None, reason)."""
     from .run import load_prompt
     text = Path(prompt_path).read_text()
     meta, _ = load_prompt(prompt_path)
@@ -259,7 +260,7 @@ def add_follow_up(job_id, prompt_path):
         dup = db.execute("SELECT id, status FROM jobs WHERE follow_up_of = ? AND prompt_sha256 = ?"
                          " AND status NOT IN ('cancelled', 'failed', 'blocked')",
                          (job_id, hashlib.sha256(text.encode()).hexdigest())).fetchone()
-        if dup:
+        if dup and not (redo and dup["status"] in ("done", "stopped", "held")):
             return None, f"job #{dup['id']} is already {dup['status']} as this follow-up of job #{job_id}"
         job = dict(model=first["model"], engine=first["engine"], effort=first["effort"],
                    timeout_min=first["timeout_min"], source=f"follow-up of job #{job_id}", priority=first["priority"],
@@ -268,8 +269,14 @@ def add_follow_up(job_id, prompt_path):
                    released=first["released"])
         new, why = _enqueue(db, job, False, again=True, follow_up_of=job_id)
         if new:
-            _event(db, new, "follow-up", f"of job #{job_id} ({first['run_id']})")
+            _event(db, new, "follow-up", f"of job #{job_id} ({first['run_id']})" + (", redone" if redo else ""))
         return new, why
+
+
+def follow_ups_of(job_id):
+    """The follow-up jobs of a first run's job, oldest first."""
+    with connect() as db:
+        return [dict(r) for r in db.execute("SELECT * FROM jobs WHERE follow_up_of = ? ORDER BY id", (job_id,))]
 
 
 def _round_of(job):

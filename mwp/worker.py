@@ -10,7 +10,7 @@
 5. Stops the engines it started, and sends one notification with what happened.
 
 The dashboard's buttons (asked for 19 December): Start runs `mw daily` straight away; Stop after this run lets the
-running job finish (checks, wipe, upload) and then stops, before the next job; Emergency stop stops the run now,
+running job finish (checks, upload, wipe) and then stops, before the next job; Emergency stop stops the run now,
 throws its partial work away and puts its job back in the queue.
 """
 import datetime as dt
@@ -29,7 +29,7 @@ from pathlib import Path
 
 from . import config, live, models, queue, quiet, upload
 from .engines import ENGINES
-from .run import RunBlocked, preflight, run_job
+from .run import RunBlocked, preflight, run_job, wipe_after_upload
 
 LOCK = config.DATA / "run.lock"
 WORKER_STATE = config.DATA / "worker.json"
@@ -100,8 +100,8 @@ def _kept_sandboxes():
             purge = json.loads(run_json.read_text()).get("purge") or {}
         except ValueError:
             continue
-        if purge.get("sandbox") and not purge.get("done"):
-            kept.add(purge["sandbox"])
+        if purge.get("sandbox") and not purge.get("done") and not purge.get("after_upload"):
+            kept.add(purge["sandbox"])   # a sandbox waiting for its upload's wipe isn't kept: a cut-off run's goes
     return kept
 
 
@@ -187,14 +187,14 @@ def recover(log=stamp):
     return out
 
 
-def _upload_status(bundle, kind, log):
+def _upload_status(bundle, kind, log, delete_after=True):
     if kind == "test":
         return "not uploaded (pipeline test)"
     ok, why = upload.configured()
     if not ok:
         return f"waiting in the outbox: {why}"
     try:
-        got = upload.publish(Path(bundle), log=log)
+        got = upload.publish(Path(bundle), delete_after=delete_after, log=log)
         if got.get("listed"):
             return f"uploaded, verified and listed under {got['listed']['round']}"
         return f"uploaded and verified, not listed: {got.get('not_listed_because')}"
@@ -260,12 +260,15 @@ def run_one(job, q, log=stamp):
             try:
                 first = queue.get(job["follow_up_of"])
                 follow_up = followup.fetch_original(dict(first) if first else {"id": job["follow_up_of"]})
+                # Earlier follow-ups of the same run that were listed: this one's card replaces theirs.
+                follow_up["replaces"] = [j["run_id"] for j in queue.follow_ups_of(job["follow_up_of"])
+                                         if j["id"] != job["id"] and j["status"] == "done" and j["run_id"]]
             except followup.FollowUpError as e:
                 raise RunBlocked(str(e))
         record, bundle = run_job(job["model"], str(prompt_file), job["effort"], engine=job["engine"],
                                  timeout_min=job["timeout_min"], log=log, job=info, quiet=q, on_start=on_start,
                                  prompt_source=job["prompt_file"], context=job["context"], intelligence_wrapper=wrapped,
-                                 follow_up=follow_up)
+                                 follow_up=follow_up, wipe_last=True)
     except RunBlocked as e:
         live.end("waiting" if e.transient else "blocked", str(e), job_id=job["id"])
         if e.transient:
@@ -359,7 +362,7 @@ def run_one(job, q, log=stamp):
         notify(f"Job #{job['id']} failed: {reason}"[:200])
         log(f"job #{job['id']} failed: {reason}. mw retry {job['id']} puts it back in the queue")
         return "failed"
-    if v["passed"] and purge.get("done"):
+    if v["passed"] and (purge.get("done") or purge.get("after_upload")):
         if wrapped or record.get("intelligence_wrapper"):
             note = "kept locally (intelligence wrapper)"
             live.end("local", note, job_id=job["id"])
@@ -367,10 +370,22 @@ def run_one(job, q, log=stamp):
             log(f"job #{job['id']} done: {note} in {bundle}")
             return "done"
         live.step("upload")
-        upload_state = _upload_status(bundle, job["prompt_kind"], log)
+        last = bool(purge.get("after_upload"))
+        upload_state = _upload_status(bundle, job["prompt_kind"], log, delete_after=not last)
         listed = upload_state.startswith("uploaded, verified and listed")
         if listed:
             live.step("listed")
+        if last:
+            # The last step: list it, then delete it (decided 21 December 2026). An upload that didn't finish keeps
+            # its bundle in the outbox for the next worker run; the sandbox and the model go either way.
+            sent = upload_state.startswith("uploaded")
+            live.step("wipe", marks={} if listed else {"listed": ["", "Not listed"]} if sent
+                      else {"upload": ["x", "Not sent"], "listed": ["", None]})
+            wiped = wipe_after_upload(record["run_id"], bundle, keep_bundle=not sent)
+            if not wiped.get("done") and sent:
+                upload_state += f"; the wipe didn't finish: {wiped}"
+                notify(f"Job #{job['id']}: the wipe after its upload didn't finish"[:200])
+            log(f"job #{job['id']}: wiped {'(local copy kept in the outbox)' if not sent else ''}".rstrip())
         live.end("listed" if listed else "stored" if upload_state.startswith("uploaded") else "not sent", upload_state, job_id=job["id"])
         queue.finish(job["id"], "done", f"{record['status']}; {upload_state}", result=record["status"],
                      bundle=str(bundle), upload=upload_state)

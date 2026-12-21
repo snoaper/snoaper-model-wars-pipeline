@@ -127,6 +127,9 @@ that task, so put the new wording on the site first. The follow-up's card shows 
 cost added together, and says so. Then the first run's card comes down; its files stay stored. Each part keeps its
 own figures in its record, so lifetime totals don't count anything twice.
 
+The same follow-up runs once per job. `--redo` runs it again after one finished (for example, after the sandbox
+changed); when the redo is listed, it takes the earlier follow-up's card down too.
+
 ```bash
 ./mw worker
 ```
@@ -297,8 +300,9 @@ With publishing enabled the worker uploads eligible bundles in `data/outbox/` an
       This is the Settings option **Only run when this Mac has the GPU to itself**, on by default. Turned off, rounds run alongside other work: the run's record keeps the check's measurements and says it was skipped, and its result card says "The Mac was busy with other work when this run started, so its time may be slower than on a quiet Mac." The check is at the start of each run; it doesn't stop another program starting during one.
    2. Picks the highest-priority job whose model fits in free memory. If none fits, it waits in the same way.
    3. Runs it as `mw run` does, and records the outcome on the job:
-      - **done** means the run was checked and its sandbox purged. With publishing enabled the worker uploads
-        ordinary benchmark runs straight away. Wrapped trials stay on this Mac.
+      - **done** means the run was checked and wiped. With publishing enabled the worker uploads ordinary benchmark
+        runs straight away and lists them, and the wipe comes last: the sandbox, the model and the local copy. Wrapped
+        trials stay on this Mac.
       - **held:** a check before deleting failed. Nothing was deleted, the sandbox is kept for inspection, and you get a notification. `mw retry` runs it again.
       - **blocked:** the job can't run as it stands, for example because the model isn't downloaded. `mw retry` once it's fixed.
       - **waiting:** not enough free memory right now; tried again later.
@@ -352,7 +356,7 @@ Open **Snoaper Model Wars Pipeline** from ~/Applications (or run `./mw dashboard
 What it shows, all live from the queue, the ledger and the running job:
 - the controls, beside "Upload connected":
   - **Start** runs the queue now (`mw worker`): it takes the next job, then the one after, kept awake, and it carries on if you close the app. Syncing prompts and finding new models stay with the 06:00 daily run.
-  - **Stop after this run** lets the running job finish (checks, wipe, upload) and stops before the next one; press it again (Undo) to carry on. The next morning's run starts as usual.
+  - **Stop after this run** lets the running job finish (checks, upload, wipe) and stops before the next one; press it again (Undo) to carry on. The next morning's run starts as usual.
   - **Emergency stop** asks first, then stops the run now: everything it started is stopped, its sandbox deleted, its partial work set aside in `data/interrupted/` and never sent, the engines unloaded, and its job put in History as **Stopped**, without using up an attempt. Retry there puts it first in line; Start carries on with the next job in the queue. The steps and the Arena clear. Esc cancels the question.
   - While it runs the bar shows "Running" (or "Single run going" for a `mw run` started by hand).
 - the build milestones;
@@ -376,7 +380,7 @@ Run figures come from `data/live.json`, which the run writes as it goes; lifetim
 
 ## What the sandbox allows
 
-- **Reads:** macOS system files, the Command Line Tools (python3, git), the Codex CLI, Blender and its run guard (when Blender is installed), PrusaSlicer and its printer profiles (when PrusaSlicer is installed), and the run's own folder.
+- **Reads:** macOS system files, the Command Line Tools (python3, git), the Codex CLI, Blender and its run guard (when Blender is installed), and the run's own folder.
 - **Writes:** the run's own folder only.
 - **Network:** the engine proxy on port 52416, and a few localhost ports (3000, 4173, 5000, 5173, 8000, 8080, 8888) so a model can serve its own build.
 - **Everything else is denied:** your home folder, other runs, this project, the internet, exo, both Ollama servers, and anything on this Mac's network address. So are the window server, LaunchServices and the GPU: a run can't open windows or start apps outside the sandbox.
@@ -384,13 +388,3 @@ Run figures come from `data/live.json`, which the run writes as it goes; lifetim
 ### Blender in a run
 
 When Blender is installed in `data/engines/blender/<version>/Blender.app` (the newest version there is used), every run has a `blender` command, and a round whose task names Blender is told so in the pipeline's instructions. The sandbox gives runs no GPU, and Blender aborts when its GPU renderers are refused one. So every Blender in a run loads `mwp/blender_guard/startup/mwp_run_guard.py`, through `BLENDER_SYSTEM_SCRIPTS`. Just before each render, it switches Eevee, Workbench and Cycles on the GPU to Cycles on the CPU, puts the compositor on the CPU, and leaves out Freestyle and Grease Pencil. It also makes `gpu.init()` raise a plain error. Each change is printed in Blender's output. `tests/run_limits_test.py` starts Blender inside the sandbox and checks the guard loads.
-
-### A slicer in a run
-
-When PrusaSlicer is installed in `data/engines/prusaslicer/<version>/PrusaSlicer.app`, every run has an
-`sv04-slice` command, and a round whose task asks for G-code is told so. It slices an STL for a Sovol SV04 in
-single mode with its left extruder, printing PLA. The printer's settings are in
-`mwp/slicer_profiles/sovol-sv04-single-left.ini`: the bed, height, start and end code, limits and retraction, all
-taken from Sovol's own Cura profile for that printer, with `T0` added first. The run chooses the print settings
-with PrusaSlicer's options. It reports the filament used and the print time. `tests/follow_up_test.py` slices
-inside the sandbox.

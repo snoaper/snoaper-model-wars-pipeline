@@ -105,7 +105,15 @@ class WrapperIntegration(unittest.TestCase):
         self.assertEqual(job["result"], "complete")
         rec = json.loads((bundle / "run.json").read_text())
         self.assertTrue(rec["validation"]["passed"], rec["validation"])
-        self.assertTrue(rec["purge"]["done"] and rec["token_cross_check"]["matches"])
+        self.assertTrue(rec["token_cross_check"]["matches"])
+        if rec["purge"].get("after_upload"):
+            # A run that's sent is wiped last, after its upload (here it waits in the outbox): the ledger has the wipe.
+            wiped = [json.loads(l) for l in config.LEDGER.read_text().splitlines()]
+            wiped = [l for l in wiped if l.get("event") == "wiped" and l.get("run_id") == rec["run_id"]]
+            self.assertTrue(wiped and wiped[-1]["sandbox_deleted"] and wiped[-1]["model_unloaded"]
+                            and wiped[-1]["local_copy_kept"], wiped)
+        else:
+            self.assertTrue(rec["purge"]["done"])
         return rec, bundle
 
     def test_build_and_review(self):

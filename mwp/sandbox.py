@@ -10,7 +10,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
-from . import blender, config, slicer
+from . import blender, config
 
 SYSTEM_READ_ROOTS = [
     "/System",
@@ -48,14 +48,13 @@ def _q(p):
 
 
 def profile(run_dir, harness=()):
-    """harness: more programs the run may read and run, besides Codex (Claude Code, for a Claude run). Blender and
-    PrusaSlicer, when installed, are added too, with Blender's run guard and the slicer's printer profiles (read only)."""
+    """harness: more programs the run may read and run, besides Codex (Claude Code, for a Claude run). Blender, when
+    installed, is added too, with its run guard (read only)."""
     run_dir = os.path.realpath(run_dir)
     codex = os.path.realpath(config.CODEX_APP)
     blender_apps, blender_reads = blender.read_roots()
-    slicer_apps, slicer_reads = slicer.read_roots()
-    extra = [os.path.realpath(h) for h in list(harness) + blender_apps + slicer_apps]
-    read_only = [os.path.realpath(p) for p in blender_reads + slicer_reads]
+    extra = [os.path.realpath(h) for h in list(harness) + blender_apps]
+    read_only = [os.path.realpath(p) for p in blender_reads]
     reads = "\n".join(f"  (subpath {_q(p)})" for p in SYSTEM_READ_ROOTS + extra + read_only)
     ancestors = "\n".join(f"  (path-ancestors {_q(p)})" for p in SYSTEM_READ_ROOTS + extra + read_only)
     maps = "".join(f"\n  (subpath {_q(p)})" for p in extra)
@@ -130,8 +129,8 @@ def write_profile(run_dir, harness=()):
 
 
 def _tools_path(run_dir):
-    """The run's PATH after the system folders: Codex's tools, then the run's own tools (blender, sv04-slice)."""
-    extra = blender.tools_path(run_dir) or slicer.tools_path(run_dir)
+    """The run's PATH after the system folders: Codex's tools, then the run's own tools (blender)."""
+    extra = blender.tools_path(run_dir)
     return f"{config.CODEX_TOOLS_PATH}:{extra}" if extra else f"{config.CODEX_TOOLS_PATH}"
 
 
@@ -163,7 +162,6 @@ def prepare_home(run_dir):
     home = Path(os.path.realpath(run_dir)) / "home"
     home.mkdir(parents=True, exist_ok=True)
     blender.write_command(run_dir)
-    slicer.write_command(run_dir)
     (home / ".zprofile").write_text(
         f'export PATH="/Library/Developer/CommandLineTools/usr/bin:$PATH:{_tools_path(run_dir)}"\n')
     (home / ".zshenv").write_text(f'export TMPPREFIX="{Path(os.path.realpath(run_dir)) / "tmp" / "zsh"}"\n')

@@ -331,6 +331,16 @@ def publish(bundle, delete_after=True, log=print):
             except UploadError as e:
                 listed["replaces"] = {"run_id": first, "unlisted": False, "error": str(e)}
                 log(f"couldn't take {first}'s card down ({e}); both cards show until it's taken down")
+            # A redone follow-up: the earlier follow-ups' cards come down too.
+            for earlier in (record.get("follow_up") or {}).get("replaces_follow_ups") or []:
+                try:
+                    unlist(earlier)
+                    listed.setdefault("replaces_follow_ups", []).append({"run_id": earlier, "unlisted": True})
+                    log(f"took {earlier}'s card down: this redone follow-up replaces it")
+                except UploadError as e:
+                    listed.setdefault("replaces_follow_ups", []).append({"run_id": earlier, "unlisted": False,
+                                                                         "error": str(e)})
+                    log(f"couldn't take {earlier}'s card down ({e})")
     else:
         log(f"stored {run_id} but not listed: {not_listed}")
 

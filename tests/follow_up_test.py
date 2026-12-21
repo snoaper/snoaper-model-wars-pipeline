@@ -1,9 +1,9 @@
 """Follow-ups, start to finish, without a real model, sign-in or snoaper.uk: a stand-in Claude Code builds a tower in
 the real sandbox and it is listed on tests/mock_site.py; the round's wording then asks for G-code too; a follow-up
 fetches the first run's files back from the site (checked against this Mac's ledger), gives them to the same model
-with the follow-up request, slices the STL with sv04-slice (when PrusaSlicer is installed), and is listed with the two
-parts' figures added together while the first run's card comes down. Also the queue's rules for follow-ups, the
-unpacking checks, and the slicer's note and profile.
+with the follow-up request, writes its own G-code (no slicer is offered: the model makes it), and is listed with the
+two parts' figures added together while the first run's card comes down. Also the queue's rules for follow-ups and
+the unpacking checks.
 Run: python3 tests/follow_up_test.py"""
 import atexit
 import hashlib
@@ -24,7 +24,6 @@ ROOT = Path(__file__).resolve().parent.parent
 TMP = Path(os.path.realpath(tempfile.mkdtemp(prefix="mwp-follow-up-test-")))
 DATA = TMP / "data"
 DATA.mkdir()
-REAL_SLICER = ROOT / "data" / "engines" / "prusaslicer"
 
 
 def free_port():
@@ -39,8 +38,8 @@ os.environ.update({"MWP_DATA": str(DATA), "MWP_RUN_ROOT": str(TMP / "runs"), "MW
 sys.path.insert(0, str(ROOT))
 NOW = int(time.time())
 
-# The stand-in Claude Code: a first run makes tower.stl and index.html; a follow-up finds them, slices the STL with
-# sv04-slice if the run has it, and adds the G-code's figures to the page. It runs inside the real sandbox.
+# The stand-in Claude Code: a first run makes tower.stl and index.html; a follow-up finds them, checks no slicer is
+# on offer, writes its own G-code and adds it to the page. It runs inside the real sandbox.
 FAKE_CLAUDE.parent.mkdir(parents=True)
 FAKE_CLAUDE.write_text(r'''#!/usr/bin/python3 -I
 import json, os, subprocess, sys
@@ -56,13 +55,12 @@ if "Earlier you were given this round" in prompt:
     said.append("FOLLOW_UP")
     if open("tower.stl").read().startswith("solid tower") and "Tall Tower" in open("index.html").read():
         said.append("HAS_FIRST_FILES")
-    if "sv04-slice" in prompt:
-        r = subprocess.run(["sv04-slice", "tower.stl", "-o", "tower.gcode"], capture_output=True, text=True)
-        said.append("SLICED" if r.returncode == 0 and os.path.isfile("tower.gcode") else "SLICE_FAILED " + r.stdout[-300:] + r.stderr[-300:])
+    import shutil
+    if "slice" not in prompt.replace("sliced from", "") and not any(shutil.which(c) for c in ("sv04-slice", "prusa-slicer", "PrusaSlicer", "CuraEngine")):
+        said.append("NO_SLICER")
+    open("tower.gcode", "w").write("; written by the model\nG28\nG1 Z0.2 F600\n")
     page = open("index.html").read().replace("</body>", "<p>G-code: tower.gcode</p></body>")
     open("index.html", "w").write(page)
-    if not os.path.exists("tower.gcode"):
-        open("tower.gcode", "w").write("; no slicer here\n")
     usage = (10, 1000, 2000, 300)
 else:
     v = [(0,0,0),(30,0,0),(30,30,0),(0,30,0),(0,0,60),(30,0,60),(30,30,60),(0,30,60)]
@@ -89,7 +87,7 @@ FAKE_CODEX.write_text("#!/bin/sh\necho 'codex-cli 0.0.0-test'\n")
 FAKE_CODEX.chmod(0o755)
 (DATA / "settings.json").write_text(json.dumps({"claude_code": str(FAKE_CLAUDE)}))
 
-from mwp import config, followup, frontier, listing, prompts, queue, run, sandbox, slicer, upload  # noqa: E402
+from mwp import config, followup, frontier, listing, prompts, queue, run, sandbox, upload  # noqa: E402
 from mwp.engines import hosted  # noqa: E402
 
 passed = failed = 0
@@ -169,21 +167,12 @@ sandbox.selftest = lambda run_dir, check_proxy=False, gate_host=None: (
     True, [{"check": f"reach {gate_host} through the gate", "result": "pass", "exit_code": 0}])
 upload.send_screenshot = lambda *a, **k: {}
 upload.run_checks = lambda *a, **k: {"ok": False}
-if (REAL_SLICER / "2.9.8" / "PrusaSlicer.app").is_dir() or any(REAL_SLICER.glob("*/PrusaSlicer.app")):
-    slicer.ROOT = REAL_SLICER   # the real PrusaSlicer, if this Mac has it: the follow-up really slices
-HAS_SLICER = slicer.app() is not None
 noop = lambda *a, **k: None
 config.ensure_dirs()
 
-# ---------- the slicer's profile and note ----------
-ini = slicer.SV04.read_text()
-check("the SV04 profile has Sovol's bed, height and start code, with the left extruder first",
-      "bed_shape = 0x0,302x0,302x302,0x302" in ini and "max_print_height = 402" in ini
-      and "start_gcode = T0 ; the left extruder" in ini and "M280 P0 S160;" in ini and "M420 S1;" in ini
-      and "{first_layer_bed_temperature[0]}" in ini and "{material_" not in ini)
-check("a task that asks for G-code is told about sv04-slice, others aren't",
-      slicer.wanted(NEW) and slicer.wanted("a gcode file") and not slicer.wanted(OLD)
-      and (("sv04-slice" in run.compose_prompt(NEW, "/w")) == HAS_SLICER) and "sv04-slice" not in run.compose_prompt(OLD, "/w"))
+# ---------- no slicer: the model makes its own G-code ----------
+check("a task that asks for G-code gets no slicer and no note about one",
+      "slice" not in run.compose_prompt(NEW, "/w").replace(NEW, "") and not (ROOT / "mwp" / "slicer.py").exists())
 
 # ---------- unpacking a first run's files ----------
 files = {"index.html": b"<title>t</title>", "parts/tower.stl": b"solid t\nendsolid t\n"}
@@ -279,14 +268,10 @@ check("the follow-up completes and passes its checks", rec2["status"] == "comple
       (rec2["status"], rec2.get("status_detail"), rec2["validation"]))
 check("...its model was sent its own files back with the request", "FOLLOW_UP" in said and "HAS_FIRST_FILES" in said
       and OLD in (bundle2 / "prompt.txt").read_text(), said)
-if HAS_SLICER:
-    gcode = None
-    with zipfile.ZipFile(bundle2 / "source.zip") as z:
-        gcode = z.read("tower.gcode").decode()
-    check("...and sliced the STL with sv04-slice in the sandbox, with Sovol's start code",
-          "SLICED" in said and "M280 P0 S160;" in gcode and "; total filament used [g] =" in gcode, said)
-else:
-    print("skip sv04-slice in the sandbox: PrusaSlicer isn't installed on this Mac")
+with zipfile.ZipFile(bundle2 / "source.zip") as z:
+    gcode = z.read("tower.gcode").decode()
+check("...found no slicer in the sandbox, and its own G-code is in the build",
+      "NO_SLICER" in said and gcode.startswith("; written by the model"), said)
 check("...it's listed as the round's task now, with what each part was sent",
       rec2["prompt"]["task"] == NEW and rec2["prompt"]["task_sha256"] == listing.task_sha(NEW)
       and rec2["prompt"]["parts"][0]["task"] == OLD and rec2["prompt"]["parts"][0]["run_id"] == rec1["run_id"]
@@ -321,6 +306,51 @@ check("...and says so", card and "Built in two parts by the same model" in card[
       and "a G-code file ready to print on a Sovol SV04" in card["notes"], card and card["notes"])
 check("...the first run's files stay stored on the site", (TMP / "site" / rec1["run_id"] / "record.json").is_file()
       and (TMP / "site" / rec1["run_id"] / "files" / "source.zip").is_file())
+
+# ---------- a redone follow-up, run by the worker: listed, then wiped last ----------
+from mwp import live, worker  # noqa: E402
+queue.update(fu_id, run_id=rec2["run_id"], bundle=str(bundle2))
+queue.finish(fu_id, "done", "complete")
+check("the same follow-up isn't queued twice", queue.add_follow_up(job_id, fu_prompt)[0] is None)
+redo_id, why = queue.add_follow_up(job_id, fu_prompt, redo=True)
+check("...but it can be redone after it finished, first in line", redo_id and queue.ready()[0]["id"] == redo_id, why)
+seen = {}
+real_publish = upload.publish
+
+
+def spy(bundle, delete_after=True, log=print):
+    rid = json.loads((bundle / "run.json").read_text())["run_id"]
+    root = (run._AFTER_UPLOAD.get(rid) or (None, None))[0]
+    seen.update(sandbox=bool(root) and Path(root).is_dir(), bundle=bundle.is_dir(), delete_after=delete_after,
+                step=json.loads(live.PATH.read_text()).get("step"), root=root)
+    got = real_publish(bundle, delete_after=delete_after, log=log)
+    seen["after"] = {"sandbox": bool(root) and Path(root).is_dir(), "bundle": bundle.is_dir()}
+    return got
+
+
+upload.publish = spy
+time.sleep(1.1)
+said = []
+out = worker.run_one(queue.get(redo_id), None, log=said.append)
+upload.publish = real_publish
+redo = queue.get(redo_id)
+check("the redo runs and is listed", out == "done" and "listed" in (redo["detail"] or ""), (out, redo["detail"], said[-3:]))
+check("...uploaded and listed while its sandbox and local copy are still here",
+      seen.get("sandbox") and seen.get("bundle") and seen.get("delete_after") is False and seen.get("step") == "upload"
+      and seen["after"] == {"sandbox": True, "bundle": True}, seen)
+check("...then wiped last: the sandbox and the local copy are gone",
+      not Path(seen.get("root") or "/nonexistent").exists() and not Path(redo["bundle"]).exists())
+led = [json.loads(l) for l in config.LEDGER.read_text().splitlines()]
+order = [l.get("event") for l in led if l.get("run_id") == redo["run_id"] and l.get("event") in ("uploaded", "wiped")]
+wiped = [l for l in led if l.get("run_id") == redo["run_id"] and l.get("event") == "wiped"]
+check("...the ledger has the upload, then the wipe, done", order == ["uploaded", "wiped"] and wiped[0]["done"]
+      and wiped[0]["sandbox_deleted"] and wiped[0]["local_copy_deleted"], (order, wiped))
+lv = json.loads(live.PATH.read_text())
+check("...and the steps end with the wipe", lv["steps"][-3:] == ["upload", "listed", "wipe"]
+      and lv.get("reached") == "wipe" and lv.get("outcome") == "listed" and not lv.get("marks"), lv.get("steps"))
+shown = cards()
+check("the redo's card replaces the earlier follow-up's", [c["id"] for c in shown] == [listing.result_id(redo["run_id"])],
+      [c["id"] for c in shown])
 
 for p in servers:
     p.terminate()

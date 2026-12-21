@@ -317,8 +317,9 @@ def cmd_followup(a):
     from . import queue
     bad = 0
     for job_id in a.jobs:
-        jid, why = queue.add_follow_up(job_id, a.prompt)
-        print(f"job #{jid}: follow-up of job #{job_id}, first in line" if jid else f"job #{job_id}: {why}")
+        jid, why = queue.add_follow_up(job_id, a.prompt, redo=a.redo)
+        print(f"job #{jid}: follow-up of job #{job_id}{' (redone)' if a.redo else ''}, first in line"
+              if jid else f"job #{job_id}: {why}")
         bad += 0 if jid else 1
     return 1 if bad else 0
 
@@ -559,6 +560,8 @@ def main(argv=None):
                                          "(a prompt in prompts/follow-ups/); their cards then show both parts")
     fu.add_argument("prompt", help="the follow-up prompt file")
     fu.add_argument("jobs", type=int, nargs="+", help="the finished jobs to follow up")
+    fu.add_argument("--redo", action="store_true",
+                    help="do a follow-up again after one finished; the new card replaces the earlier one")
     fu.set_defaults(fn=cmd_followup)
 
     db = sub.add_parser("dashboard", help="the live dashboard, on this Mac only (http://127.0.0.1:8787/)")
