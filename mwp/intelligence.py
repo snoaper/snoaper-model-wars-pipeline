@@ -2,7 +2,7 @@
 import shutil
 import time
 
-from . import build_checks, codex, config, live, package, sandbox
+from . import build_checks, codex, config, live, package, quiet, sandbox
 
 
 REVIEW = """This is the review pass for your own build. The workspace contains your work so far.
@@ -25,7 +25,7 @@ def _pass(run_dir, bundle, proxy, prompt, remaining, report, stage, deadline=Non
     result = codex.run(run_dir, prompt, remaining, bundle / ("review-events.jsonl" if review else "events.jsonl"),
                        run_dir / "final-message.txt", bundle / ("review-stderr.log" if review else "codex-stderr.log"),
                        idle_s=config.IDLE_STOP_MIN * 60, activity=lambda: proxy.last_activity,
-                       stop_reason=lambda: "runaway reply" if proxy.runaway else None)
+                       stop_reason=lambda: "runaway reply" if proxy.runaway else quiet.stop_reason())
     if proxy.runaway:
         result.update(timed_out=True, stopped_for="runaway reply")
     elif deadline is not None and not result["timed_out"] and (result["t_turn_end"] or result["t_exit"]) > deadline:

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TEMP = tempfile.TemporaryDirectory(prefix="mwp-heat-")
 os.environ.update(MWP_DATA=str(Path(TEMP.name) / "data"), MWP_RUN_ROOT=str(Path(TEMP.name) / "runs"))
 sys.path.insert(0, str(ROOT))
-from mwp import config, quiet, worker  # noqa: E402
+from mwp import config, queue, quiet, run, worker  # noqa: E402
 
 passed = failed = 0
 
@@ -96,27 +96,90 @@ check("hot, Settings say wait: waits", worker.must_wait(hot, False, False))
 check("hot, Settings let it share: still waits", worker.must_wait(hot, True, False))
 check("hot, --skip-quiet by hand: runs", not worker.must_wait(hot, True, True))
 
-# During a run: heavy pressure counts as disturbed, and enough of it voids the run
-at(1)
-check("moderate during a run is fine", quiet._power_reasons(config.QUIET) == [])
+# During a run: heavy is how this Mac runs a long round, so it's counted but doesn't disturb the run
 at(2)
-check("heavy during a run is disturbed", quiet._power_reasons(config.QUIET) == ["heat (heavy thermal pressure)"])
-w = quiet.RunWatch(interval_s=30, own=set, read_ps=lambda: "", read_gpu=dict)
+check("heavy during a run isn't a disturbance", quiet._power_reasons(config.QUIET) == [])
+levels = iter([2] * 7)
+w = quiet.RunWatch(interval_s=30, own=set, read_ps=lambda: "", read_gpu=dict, read_heat=lambda: next(levels))
+w.started_at = 1000
 w.look(now=1000)
-for i in range(5):
+for i in range(6):
     w._count(w.look(now=1030 + 30 * i))
 s = w.summary()
-check("five hot looks (2.5 min) make the run void", s["void"] and s["disturbed_seconds"] == 150, s)
-check("the rule is in the record", s["rules"]["max_thermal_pressure"] == 1)
+check("three minutes at heavy: the run stands", not s["void"] and s["disturbed_seconds"] == 0, s)
+check("its heat is recorded", s["heat"]["minutes_at"] == {"heavy": 3.0} and s["heat"]["heavy_minutes"] == 3.0
+      and s["heat"]["stopped"] is None, s["heat"])
+check("the rules are in the record", s["rules"]["max_thermal_pressure"] == 1 and s["rules"]["stop_thermal_pressure"] == 3)
+
+# macOS's own warning (trapping or sleeping) stops the run at once
+levels = iter([1, 1, 2, 3, 3])
+w = quiet.RunWatch(interval_s=30, own=set, read_ps=lambda: "", read_gpu=dict, read_heat=lambda: next(levels))
+w.started_at = 1000
+quiet.ACTIVE = w
+w.look(now=1000)
+w._count(w.look(now=1030))
+check("moderate and heavy: no stop", quiet.stop_reason() is None and w.heat_stop is None)
+w._count(w.look(now=1060))
+w._count(w.look(now=1090))
+check("trapping: the run is told to stop", quiet.stop_reason() == "too hot" and w.heat_stop["level"] == "trapping")
+s = w.summary()
+check("a heat stop makes the run void, however short", s["void"] and s["heat"]["stopped"]["after_minutes"] == 1.5, s)
 r = quiet.void_reason(s)
-check("its reason says the Mac was too hot", r.startswith("void: this Mac was too hot during the run for 2.5 minutes "
-                                                          "(heat (heavy thermal pressure) for 2.5 min)"), r)
-mixed = dict(s, by=[{"what": "heat (heavy thermal pressure)", "seconds": 90}, {"what": "Blender on the CPU", "seconds": 60}])
-check("heat and other work together say both", quiet.void_reason(mixed).startswith(
+check("its reason says macOS warned", r.startswith("void: this Mac reached trapping heat, macOS's own warning, so the "
+                                                    "run was stopped after 1.5 minutes"), r)
+w.stop()
+check("once stopped, no run is watched", quiet.ACTIVE is None and quiet.stop_reason() is None)
+mixed = dict(s, heat=None, by=[{"what": "throttled for heat", "seconds": 90}, {"what": "Blender on the CPU", "seconds": 60}])
+check("Intel throttling and other work together say both", quiet.void_reason(mixed).startswith(
     "void: heat and other work on this Mac disturbed the run"), quiet.void_reason(mixed))
-other = dict(s, by=[{"what": "Blender on the CPU", "seconds": 150}])
+other = dict(s, heat=None, disturbed_seconds=150, by=[{"what": "Blender on the CPU", "seconds": 150}])
 check("other work alone reads as before", quiet.void_reason(other).startswith(
     "void: other work on this Mac disturbed the run for 2.5 minutes"))
+
+# A heat stop is void even with "Only run when this Mac has the GPU to itself" off, and for a pipeline test
+config.save_settings({"only_when_quiet": False})
+rec = {}
+status, detail = run.apply_disturbance(rec, "failed", "stopped at macOS's heat warning", dict(s), "test")
+check("heat stop: void whatever the settings", status == "void" and "macOS's own warning" in detail, (status, detail))
+status, _ = run.apply_disturbance({}, "complete", None, dict(s, heat={"stopped": None}, void=True), "round")
+check("other disturbances still don't void with the setting off", status == "complete")
+config.save_settings({"only_when_quiet": True})
+
+# The rest after a hot run
+check("no rest due at first", quiet.resting(read_heat=lambda: 2) is None)
+check("an hour at heavy: no rest", quiet.note_heat({"heat": {"heavy_minutes": 60, "stopped": None}}, "r1") is None
+      and not quiet.REST_FILE.exists())
+why = quiet.note_heat({"heat": {"heavy_minutes": 95.5, "stopped": None}}, "r2")
+check("over an hour at heavy: a rest", why == "run r2 spent 95.5 minutes at heavy heat" and quiet.REST_FILE.exists(), why)
+t0 = __import__("json").loads(quiet.REST_FILE.read_text())["since"]
+r = quiet.resting(now=t0 + 60, read_heat=lambda: 1)
+check("still moderate: local rounds wait", r and "resting after a hot run" in r and "now moderate" in r, r)
+check("normal: the rest's clock starts", quiet.resting(now=t0 + 120, read_heat=lambda: 0) is not None)
+check("10 minutes normal: still resting", quiet.resting(now=t0 + 720, read_heat=lambda: 0) is not None)
+check("warm again: the clock starts over", quiet.resting(now=t0 + 780, read_heat=lambda: 1) is not None
+      and quiet.resting(now=t0 + 840 + 14 * 60, read_heat=lambda: 0) is not None)
+check("15 minutes normal in a row: the rest is over", quiet.resting(now=t0 + 840 + 30 * 60, read_heat=lambda: 0) is None
+      and not quiet.REST_FILE.exists())
+quiet.note_heat({"heat": {"heavy_minutes": 1, "stopped": {"level": "trapping", "at": 0, "after_minutes": 1}}}, "r3")
+t0 = __import__("json").loads(quiet.REST_FILE.read_text())["since"]
+check("a heat stop earns a rest too", quiet.resting(now=t0 + 10, read_heat=lambda: 2) is not None)
+check("the rest never lasts over an hour", quiet.resting(now=t0 + 3601, read_heat=lambda: 2) is None)
+
+# While it rests, local rounds wait and frontier ones go on
+PROMPT = Path(TEMP.name) / "round.md"
+PROMPT.write_text("---\nid: heat-round\ncategory: games\ntitle: Heat round\n---\nMake a tiny game.\n")
+local_job, _ = queue.add("muse:30b", PROMPT, "high", engine="ollama")
+cloud_job, _ = queue.add("gpt-6.3-astra", PROMPT, "high", engine="chatgpt")
+quiet.note_heat({"heat": {"heavy_minutes": 80, "stopped": None}}, "r4")
+real_tp = quiet.thermal_pressure
+quiet.thermal_pressure = lambda: 1
+jobs, why = worker.hold_for_rest(queue.ready())
+check("resting: only the frontier round goes on", [j["id"] for j in jobs] == [cloud_job] and why, (jobs, why))
+check("resting: the local round says why", queue.get(local_job)["detail"] == why)
+quiet.REST_FILE.unlink()
+jobs, why = worker.hold_for_rest(queue.ready())
+check("rested: both go on", {j["id"] for j in jobs} == {local_job, cloud_job} and why is None)
+quiet.thermal_pressure = real_tp
 
 # This Mac, for real: the reading works here
 quiet._sh, quiet.cpu_busy_pct, quiet.gpu_busy_pct, quiet.own_pids = real_sh, real_cpu, real_gpu, real_own

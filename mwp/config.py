@@ -179,7 +179,9 @@ QUIET = {
     "heavy_process_gb": 2.0,     # test browsers, builds or model servers holding this much memory
     "max_gpu_other_pct": 10,     # during a run: the GPU time other processes may take (the run's own is left out)
     "max_thermal_pressure": 1,   # macOS's heat reading: 0 normal, 1 moderate, 2 heavy, 3 trapping, 4 sleeping. Above
-                                 # this a round waits for the Mac to cool, and a running one counts as disturbed
+                                 # this a round waits for the Mac to cool before it starts
+    "stop_thermal_pressure": 3,  # at this (trapping: macOS's own warning) a local run is stopped at once and redone
+                                 # once the Mac has cooled. Heavy alone is how this Mac runs a long local round
 }
 # While a local run builds, the Mac is looked at every RUN_WATCH_S seconds (quiet.RunWatch). If other work disturbed it
 # for VOID_AFTER_MIN minutes in all, the run's timings don't stand: it's void, nothing is sent, and it's redone first in
@@ -187,6 +189,12 @@ QUIET = {
 RUN_WATCH_S = int(os.environ.get("MWP_RUN_WATCH_S", "30"))
 VOID_AFTER_MIN = float(os.environ.get("MWP_VOID_AFTER_MIN", "2"))
 MAX_VOIDS = int(os.environ.get("MWP_MAX_VOIDS", "3"))
+# Heat (decided 21 December 2026): after a local run that spent more than HEAT_REST_AFTER_MIN minutes at heavy thermal
+# pressure or hotter, or one stopped at macOS's heat warning, local rounds wait until the Mac has been at normal for
+# HEAT_REST_MIN minutes in a row (HEAT_REST_MAX_MIN at most). Frontier rounds carry on meanwhile.
+HEAT_REST_AFTER_MIN = float(os.environ.get("MWP_HEAT_REST_AFTER_MIN", "60"))
+HEAT_REST_MIN = float(os.environ.get("MWP_HEAT_REST_MIN", "15"))
+HEAT_REST_MAX_MIN = float(os.environ.get("MWP_HEAT_REST_MAX_MIN", "60"))
 # How long the worker keeps waiting for a quiet machine before leaving the rest for the next day, and how often it
 # looks again.
 WORKER_WAIT_MIN = int(os.environ.get("MWP_WORKER_WAIT_MIN", "180"))

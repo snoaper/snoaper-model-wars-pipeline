@@ -8,6 +8,7 @@ Checked before every queued job (and recorded with the run):
 Memory is checked separately for each job, because it depends on the model.
 The pipeline's own processes (this worker, its exo and its Ollama server) are left out.
 """
+import json
 import os
 import plistlib
 import re
@@ -39,6 +40,8 @@ def _sh(args, timeout=30):
 # macOS's thermal pressure levels (OSThermalNotification.h), as its notify key reports them on a Mac
 THERMAL_NAMES = ["normal", "moderate", "heavy", "trapping", "sleeping"]
 HEAT = ("heat", "throttled for heat")   # how heat reasons start, in RunWatch's looks
+ACTIVE = None   # the RunWatch of the local run building now, if any: its heat stop ends that run
+REST_FILE = config.DATA / "heat-rest.json"   # present: the Mac is resting after a hot run (see resting())
 
 
 def thermal_pressure():
@@ -194,23 +197,63 @@ def _power_reasons(t):
     lim = re.search(r"CPU_Speed_Limit\s*=\s*(\d+)", _sh(["pmset", "-g", "therm"]))
     if lim and int(lim.group(1)) < 100:
         out.append("throttled for heat")
-    lvl = thermal_pressure()
-    if lvl is not None and lvl > t.get("max_thermal_pressure", 1):
-        out.append(f"heat ({thermal_name(lvl)} thermal pressure)")
     return out
+
+
+def stop_reason():
+    """For codex.run: "too hot" once the building local run's watch has seen macOS's heat warning, else None."""
+    w = ACTIVE
+    return "too hot" if w is not None and w.heat_stop else None
+
+
+def note_heat(summary, run_id):
+    """After a local run: more than HEAT_REST_AFTER_MIN minutes at heavy or hotter, or a stop at macOS's heat warning,
+    earns the Mac a rest before the next local round (see resting()). Returns the rest's reason, or None."""
+    h = (summary or {}).get("heat") or {}
+    if h.get("stopped"):
+        why = f"run {run_id} was stopped at {h['stopped']['level']} heat"
+    elif (h.get("heavy_minutes") or 0) > config.HEAT_REST_AFTER_MIN:
+        why = f"run {run_id} spent {h['heavy_minutes']:g} minutes at heavy heat"
+    else:
+        return None
+    REST_FILE.parent.mkdir(parents=True, exist_ok=True)
+    REST_FILE.write_text(json.dumps({"run_id": run_id, "why": why, "since": time.time(), "normal_since": None}) + "\n")
+    return why
+
+
+def resting(now=None, read_heat=None):
+    """While the Mac rests after a hot run, the reason local rounds wait; None when no rest is due. The rest ends once
+    the Mac has read normal for HEAT_REST_MIN minutes in a row (as seen at each check), or after HEAT_REST_MAX_MIN."""
+    try:
+        r = json.loads(REST_FILE.read_text())
+    except (OSError, ValueError):
+        return None
+    now = now or time.time()
+    level = (read_heat or thermal_pressure)()
+    r["normal_since"] = (r.get("normal_since") or now) if level == 0 else None
+    if ((r["normal_since"] and now - r["normal_since"] >= config.HEAT_REST_MIN * 60)
+            or now - r.get("since", now) >= config.HEAT_REST_MAX_MIN * 60):
+        REST_FILE.unlink(missing_ok=True)
+        return None
+    REST_FILE.write_text(json.dumps(r) + "\n")
+    return (f"the Mac is resting after a hot run ({r.get('why')}): local rounds wait until it has read normal for "
+            f"{config.HEAT_REST_MIN:g} minutes (now {thermal_name(level)})")
 
 
 class RunWatch:
     """Watches the Mac while a run builds, so other work can't slow a run unseen. Every interval_s it notes what
     everything other than the run (its sandbox, its engine, this pipeline) is doing, by the quiet check's rules: a
-    look counts as disturbed when the Mac is on battery, in Low Power Mode or too hot (thermal pressure over
-    max_thermal_pressure, or throttled for heat); when another
+    look counts as disturbed when the Mac is on battery, in Low Power Mode or throttled for heat (Intel); when another
     process is over max_process_cpu_pct, or other processes together are over max_cpu_busy_pct of all cores; when
     other heavy work is running; or when other processes took over max_gpu_other_pct of the GPU since the last look.
-    summary() says for how long it was disturbed, by what, and whether that makes the run void."""
+    summary() says for how long it was disturbed, by what, and whether that makes the run void.
+
+    Each look also reads macOS's thermal pressure and counts the time at each level. Heavy is how this Mac runs a long
+    local round, so it doesn't disturb the run; at stop_thermal_pressure (trapping, macOS's own warning) heat_stop is
+    set, stop_reason() then ends the run at once, and it's void and redone once the Mac has cooled."""
 
     def __init__(self, interval_s=None, t=None, own=None, void_after_min=None, read_gpu=None, read_ps=None,
-                 read_power=None):
+                 read_power=None, read_heat=None):
         self.interval_s = interval_s or config.RUN_WATCH_S
         self.t = t or config.QUIET
         self.own = own or own_pids
@@ -218,6 +261,10 @@ class RunWatch:
         self.read_gpu, self.read_ps = read_gpu or gpu_time_by_pid, read_ps or (lambda: _sh(["ps", "-axo",
                                                                                              "pid=,%cpu=,rss=,command="]))
         self.read_power = read_power or (lambda: _power_reasons(self.t))
+        self.read_heat = read_heat or thermal_pressure
+        self.heat_looks = {}   # thermal pressure level -> looks
+        self.heat_stop = None  # {"level", "at"} once macOS's heat warning was seen
+        self._heat = None
         self.cores = os.cpu_count() or 1
         self.samples = self.disturbed = 0
         self.counts = {}
@@ -229,6 +276,13 @@ class RunWatch:
     def look(self, now=None):
         """One look. Returns what disturbed the Mac since the last one (empty when nothing did)."""
         now = now or time.time()
+        try:
+            self._heat = self.read_heat()
+        except Exception:
+            self._heat = None
+        if (self._heat is not None and self._heat >= self.t.get("stop_thermal_pressure", 3)
+                and self.heat_stop is None):
+            self.heat_stop = {"level": thermal_name(self._heat), "at": now}
         mine = self.own()
         reasons = list(self.read_power())
         by_app, total = {}, 0.0
@@ -264,12 +318,16 @@ class RunWatch:
 
     def _count(self, reasons):
         self.samples += 1
+        if self._heat is not None:
+            self.heat_looks[self._heat] = self.heat_looks.get(self._heat, 0) + 1
         if reasons:
             self.disturbed += 1
             for r in reasons:
                 self.counts[r] = self.counts.get(r, 0) + 1
 
     def start(self):
+        global ACTIVE
+        ACTIVE = self
         self.started_at = time.time()
         try:
             self.look()   # the first look only sets the GPU baseline; it's not counted
@@ -287,6 +345,9 @@ class RunWatch:
         return self
 
     def stop(self):
+        global ACTIVE
+        if ACTIVE is self:
+            ACTIVE = None
         self._stop.set()
         if self._thread:
             self._thread.join(timeout=10)
@@ -296,16 +357,29 @@ class RunWatch:
     def summary(self):
         seconds = self.disturbed * self.interval_s
         worst = sorted(self.counts.items(), key=lambda kv: -kv[1])
+        stopped = None
+        if self.heat_stop:
+            stopped = dict(self.heat_stop, after_minutes=round((self.heat_stop["at"] - self.started_at) / 60, 1)
+                           if self.started_at else None)
+        heat = {"minutes_at": {thermal_name(k): round(n * self.interval_s / 60, 1) for k, n in sorted(self.heat_looks.items())},
+                "heavy_minutes": round(sum(n for k, n in self.heat_looks.items() if k >= 2) * self.interval_s / 60, 1),
+                "stopped": stopped}
         return {"interval_seconds": self.interval_s, "looks": self.samples, "disturbed_looks": self.disturbed,
                 "disturbed_seconds": seconds, "void_after_seconds": self.void_after_s,
                 "by": [{"what": what, "seconds": n * self.interval_s} for what, n in worst],
-                "void": self.disturbed > 0 and seconds >= self.void_after_s,
+                "void": (self.disturbed > 0 and seconds >= self.void_after_s) or bool(stopped), "heat": heat,
                 "rules": {k: self.t.get(k) for k in ("max_process_cpu_pct", "max_cpu_busy_pct", "heavy_process_gb",
-                                                     "max_gpu_other_pct", "require_ac_power", "max_thermal_pressure")}}
+                                                     "max_gpu_other_pct", "require_ac_power", "max_thermal_pressure",
+                                                     "stop_thermal_pressure")}}
 
 
 def void_reason(summary):
     """The plain reason a disturbed run is void, for its job and History."""
+    stopped = (summary.get("heat") or {}).get("stopped")
+    if stopped:
+        after = f" after {stopped['after_minutes']:g} minutes" if stopped.get("after_minutes") is not None else ""
+        return (f"void: this Mac reached {stopped['level']} heat, macOS's own warning, so the run was stopped{after}; "
+                "nothing was sent, and it's redone first in line once the Mac has cooled")
     mins = summary["disturbed_seconds"] / 60
     what = ", ".join(f"{b['what']} for {b['seconds'] / 60:g} min" for b in summary["by"][:3])
     heat = [b for b in summary["by"] if b["what"].startswith(HEAT)]

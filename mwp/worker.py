@@ -486,6 +486,12 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                         queue.wait(j["id"], queue.WRAPPER_OFF)
                     jobs = [j for j in jobs if not j["intelligence_wrapper"]]
                 jobs = hold_local(jobs)
+                had_local = any(queue.local(j) for j in jobs)
+                jobs, rest = hold_for_rest(jobs)
+                if rest and had_local and not jobs:   # only local rounds are left, and the Mac is cooling down
+                    log(f"{rest}. Looking again in {config.WORKER_RECHECK_S // 60} min.")
+                    _nap(config.WORKER_RECHECK_S)
+                    continue
                 if not jobs:
                     paused = queue.local_paused()
                     later = [j for j in queue.jobs(["queued", "waiting"])
@@ -651,6 +657,18 @@ def hold_local(jobs):
         if queue.local(j):
             queue.wait(j["id"], queue.LOCAL_OFF)
     return [j for j in jobs if not queue.local(j)]
+
+
+def hold_for_rest(jobs):
+    """While the Mac rests after a hot run (quiet.resting), local rounds wait, saying why, and frontier ones go on.
+    Returns (the jobs to work on, the reason local ones wait, or None)."""
+    rest = quiet.resting()
+    if not rest:
+        return jobs, None
+    for j in jobs:
+        if queue.local(j):
+            queue.wait(j["id"], rest)
+    return [j for j in jobs if not queue.local(j)], rest
 
 
 def must_wait(q, busy_ok, skip_quiet):

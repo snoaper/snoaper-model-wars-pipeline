@@ -170,13 +170,26 @@ The pipeline reads macOS's own heat reading, its *thermal pressure*: normal, mod
 speed limit, which the pipeline read until 21 December 2026, so on them that check never fired. An Intel Mac's speed limit
 still counts.
 
-- **Before a round:** at heavy or hotter, the round waits and the worker looks again every 5 minutes, so the Mac cools
-  down between rounds. This applies even with **Only run when this Mac has the GPU to itself** off; only
-  `mw worker --skip-quiet`, by hand, starts a round on a hot Mac.
-- **During a run:** each look at heavy or hotter counts as disturbed, so 2 minutes of it make the run void, as above,
-  and it's redone once the Mac has cooled. History says "this Mac was too hot during the run".
+What the levels mean on this Mac, from its system log on 20 December 2026: during long local rounds it sits at
+**heavy** (macOS slowing the chip to hold its temperature) for long stretches, 95 minutes in a row once, and it's back
+to normal within a minute or two of a round ending. **Trapping** and **sleeping** are macOS's own warning, the last
+steps before it forces the Mac to sleep. macOS shows nothing on screen for any of them.
+
+- **Before a round:** at heavy or hotter, the round waits and the worker looks again every 5 minutes. This applies even
+  with **Only run when this Mac has the GPU to itself** off; only `mw worker --skip-quiet`, by hand, starts a round on a
+  hot Mac.
+- **Heavy during a run:** the run carries on and counts. Its record keeps the minutes at each level (`disturbance.heat`).
+- **Trapping or sleeping during a run:** the run is stopped at once, however long it has been going, and the model is
+  unloaded. It's void, so nothing is sent, and it's redone first in line without using up an attempt. History says
+  "this Mac reached trapping heat, macOS's own warning". This applies whatever the Settings.
+- **A rest after a hot run:** after a local run that spent more than an hour at heavy or hotter, or one stopped for heat,
+  local rounds wait until the Mac has read normal for 15 minutes in a row (an hour at most). Queue says why. Frontier
+  rounds carry on meanwhile.
 - The reading at the start is kept in each run's record (`thermal_pressure`). `./mw quiet` shows it.
-- The limit is `max_thermal_pressure` in `mwp/config.py` (1, moderate).
+- The limits are `max_thermal_pressure` (1, moderate) and `stop_thermal_pressure` (3, trapping) in `mwp/config.py`, and
+  `HEAT_REST_AFTER_MIN`, `HEAT_REST_MIN` and `HEAT_REST_MAX_MIN` beside them.
+- Closing the lid with no external display puts the Mac to sleep, which stops the run. On 21 December a Mac closed
+  after 80 minutes at heavy went into repeated thermal emergency sleep and had to be restarted.
 
 To keep the Mac cool altogether, untick **Settings > This Mac > Run local models on this Mac**. Then only frontier
 models run: they think on their providers' servers, so the Mac only runs their sandbox and build steps. Local rounds

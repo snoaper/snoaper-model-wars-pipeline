@@ -144,13 +144,30 @@ def start_watch(hosted):
     return None if hosted else quiet.RunWatch().start()
 
 
+def heat_stop_reason():
+    """"too hot" once the building local run reached macOS's heat warning (quiet.RunWatch), for codex.run."""
+    return quiet.stop_reason()
+
+
+def note_heat(disturbance, run_id):
+    """A hot local run earns the Mac a rest before the next local round (quiet.note_heat). Never breaks a run."""
+    try:
+        why = quiet.note_heat(disturbance, run_id)
+        if why:
+            print(f"heat: {why}; local rounds rest until the Mac has read normal for {config.HEAT_REST_MIN:g} minutes",
+                  flush=True)
+    except Exception as e:
+        print(f"heat: couldn't note the run's heat: {type(e).__name__}: {e}", flush=True)
+
+
 def apply_disturbance(record, status, detail, disturbance, prompt_kind):
     """Other work on the Mac slowed the run, so its timings don't stand: it's void, whatever its outcome, and the
     worker redoes it. Only while "Only run when this Mac has the GPU to itself" is on: with it off, runs start whatever
     else is going on, so a disturbance is recorded but doesn't void the run. Returns the (status, detail) to record."""
     if disturbance is None:
         return status, detail
-    disturbance["applies"] = bool(config.settings().get("only_when_quiet", True)) and prompt_kind != "test"
+    disturbance["applies"] = ((bool(config.settings().get("only_when_quiet", True)) and prompt_kind != "test")
+                              or bool((disturbance.get("heat") or {}).get("stopped")))   # a heat stop always applies
     record["disturbance"] = disturbance
     if disturbance["void"] and disturbance["applies"]:
         record["status_before_void"] = {"status": status, "detail": detail}
@@ -376,9 +393,11 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                                    run_dir / "final-message.txt", bundle / "codex-stderr.log",
                                    idle_s=config.IDLE_STOP_MIN * 60, activity=lambda: proxy.last_activity,
                                    extra_env=gate_env,
-                                   stop_reason=lambda: "runaway reply" if getattr(proxy, "runaway", None) else None)
+                                   stop_reason=lambda: "runaway reply" if getattr(proxy, "runaway", None) else heat_stop_reason())
         finally:
             disturbance = watch.stop() if watch else None
+            if disturbance:
+                note_heat(disturbance, run_id)
             live.stop_watching()
             proxy.stop()
             if eng.NAME == "chatgpt":
@@ -434,6 +453,8 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                                         f"(cut off at {ra['tokens']:,} tokens), so it could no longer see the start of "
                                         "its own instructions; the run was stopped there")
             record["runaway_reply"] = ra
+        elif result["stopped_for"] == "too hot":
+            status, detail = "failed", "stopped at macOS's heat warning"   # made void below: redone once it has cooled
         elif result["timed_out"] and result["stopped_for"] == "no activity":
             status, detail = "stalled", f"stopped after {config.IDLE_STOP_MIN:g} minutes with no activity"
         elif result["timed_out"]:
