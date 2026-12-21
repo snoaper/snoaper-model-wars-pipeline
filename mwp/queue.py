@@ -15,6 +15,7 @@ Job states:
 """
 import hashlib
 import json
+import os
 import sqlite3
 import time
 from pathlib import Path
@@ -61,7 +62,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     finished_at TEXT,
     released TEXT,
     intelligence_wrapper INTEGER NOT NULL DEFAULT 0,
-    wrapper_of INTEGER
+    wrapper_of INTEGER,
+    follow_up_of INTEGER
 );
 CREATE TABLE IF NOT EXISTS events (
     job_id INTEGER,
@@ -82,7 +84,7 @@ def connect():
     db.row_factory = sqlite3.Row
     db.executescript(SCHEMA)
     upgrades = {"context": "INTEGER", "released": "TEXT", "intelligence_wrapper": "INTEGER NOT NULL DEFAULT 0",
-                "wrapper_of": "INTEGER"}
+                "wrapper_of": "INTEGER", "follow_up_of": "INTEGER"}
     if not upgrades.keys() <= {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}:
         # A dashboard and a worker can open the same old queue together. Check again under the write lock.
         with db:
@@ -137,20 +139,23 @@ def _duplicate(db, job, wrapped, again=False, skip_id=0):
         return f"job #{same['id']} is already {same['status']} for this model, prompt version and effort {mode} the wrapper"
 
 
-def _enqueue(db, job, wrapped, again=False, wrapper_of=None):
+def _enqueue(db, job, wrapped, again=False, wrapper_of=None, follow_up_of=None):
     why = _duplicate(db, job, wrapped, again)
     if why:
         return None, why
     priority = job["priority"]
-    if wrapper_of is not None:  # Put the trial first without renumbering other jobs.
+    if wrapper_of is not None or follow_up_of is not None:  # Put it first without renumbering other jobs.
         priority = db.execute("SELECT COALESCE(MAX(priority), 0) + 1 FROM jobs"
                               " WHERE status IN ('queued', 'waiting')").fetchone()[0]
     cur = db.execute(
         "INSERT INTO jobs (created_at, source, model, engine, effort, timeout_min, priority, prompt_id, prompt_kind,"
-        " prompt_file, prompt_sha256, prompt_text, status, context, released, intelligence_wrapper, wrapper_of)"
+        " prompt_file, prompt_sha256, prompt_text, status, context, released, intelligence_wrapper, wrapper_of,"
+        " follow_up_of)"
         " VALUES (:now, :source, :model, :engine, :effort, :timeout_min, :priority, :prompt_id, :prompt_kind,"
-        " :prompt_file, :prompt_sha256, :prompt_text, 'queued', :context, :released, :intelligence_wrapper, :wrapper_of)",
-        dict(job, now=now_iso(), priority=priority, intelligence_wrapper=wrapped, wrapper_of=wrapper_of))
+        " :prompt_file, :prompt_sha256, :prompt_text, 'queued', :context, :released, :intelligence_wrapper, :wrapper_of,"
+        " :follow_up_of)",
+        dict(job, now=now_iso(), priority=priority, intelligence_wrapper=wrapped, wrapper_of=wrapper_of,
+             follow_up_of=follow_up_of))
     _event(db, cur.lastrowid, "queued", job["source"])
     if wrapped:
         _event(db, cur.lastrowid, "intelligence wrapper", f"on for a copy of job #{wrapper_of}" if wrapper_of else "on")
@@ -234,6 +239,45 @@ def queue_wrapped_copy(job_id):
         return _enqueue(db, job, True, wrapper_of=job_id)
 
 
+def add_follow_up(job_id, prompt_path):
+    """Queue a follow-up of a finished run (followup.py): the same model, engine and effort, sent its own files back
+    with the follow-up prompt. It goes first in line. Returns (job id, None) or (None, reason)."""
+    from .run import load_prompt
+    text = Path(prompt_path).read_text()
+    meta, _ = load_prompt(prompt_path)
+    if meta.get("kind") != "follow-up":
+        return None, f"{Path(prompt_path).name} isn't a follow-up prompt (kind: follow-up)"
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        first = _job(db, job_id)
+        if not first or first["status"] != "done" or not first["run_id"]:
+            return None, f"job #{job_id} hasn't finished a run, so it has nothing to follow up"
+        if first["intelligence_wrapper"] or first["follow_up_of"] is not None:
+            return None, f"job #{job_id} is a wrapper trial or a follow-up itself; follow up the first run"
+        if meta.get("round") and meta["round"] != _round_of(first):
+            return None, f"job #{job_id} isn't a run of the round {meta['round']}"
+        dup = db.execute("SELECT id, status FROM jobs WHERE follow_up_of = ? AND prompt_sha256 = ?"
+                         " AND status NOT IN ('cancelled', 'failed', 'blocked')",
+                         (job_id, hashlib.sha256(text.encode()).hexdigest())).fetchone()
+        if dup:
+            return None, f"job #{dup['id']} is already {dup['status']} as this follow-up of job #{job_id}"
+        job = dict(model=first["model"], engine=first["engine"], effort=first["effort"],
+                   timeout_min=first["timeout_min"], source=f"follow-up of job #{job_id}", priority=first["priority"],
+                   prompt_id=meta["id"], prompt_kind="follow-up", prompt_file=str(prompt_path), prompt_text=text,
+                   prompt_sha256=hashlib.sha256(text.encode()).hexdigest(), context=first["context"],
+                   released=first["released"])
+        new, why = _enqueue(db, job, False, again=True, follow_up_of=job_id)
+        if new:
+            _event(db, new, "follow-up", f"of job #{job_id} ({first['run_id']})")
+        return new, why
+
+
+def _round_of(job):
+    """The site round a job's prompt belongs to (its frontmatter's round), or None."""
+    from .run import parse_prompt
+    return parse_prompt(job["prompt_text"])[0].get("round")
+
+
 def wrapped_copies():
     """Original job id -> trial id for History."""
     with connect() as db:
@@ -246,6 +290,12 @@ def cancel_wrapped_copy(job_id):
     return cancel(job_id, wrapped_copy_only=True)
 
 
+def _prompt_path(p):
+    """A prompt file's full path, for comparing: a relative one is relative to the project."""
+    p = Path(p)
+    return os.path.realpath(p if p.is_absolute() else config.PROJECT / p)
+
+
 def refresh_prompt(prompt_path):
     """A prompt file changed (a site round's new wording or starter files): jobs of it that haven't started yet take
     the new version, so they run what the site now asks and can be listed. Finished runs and their comparison copies
@@ -253,10 +303,13 @@ def refresh_prompt(prompt_path):
     Returns the job ids changed."""
     text = Path(prompt_path).read_text()
     sha = hashlib.sha256(text.encode()).hexdigest()
+    target = _prompt_path(prompt_path)
     with connect() as db:
+        # A job keeps the path it was queued with, which may be relative to the project (prompts/site/x.md).
         ids = [r["id"] for r in db.execute(
-            "SELECT id FROM jobs WHERE prompt_file = ? AND wrapper_of IS NULL"
-            " AND status IN ('queued', 'waiting', 'blocked', 'held') AND prompt_sha256 != ?", (str(prompt_path), sha))]
+            "SELECT id, prompt_file FROM jobs WHERE prompt_file IS NOT NULL AND wrapper_of IS NULL"
+            " AND status IN ('queued', 'waiting', 'blocked', 'held') AND prompt_sha256 != ?", (sha,))
+            if _prompt_path(r["prompt_file"]) == target]
         for i in ids:
             db.execute("UPDATE jobs SET prompt_text = ?, prompt_sha256 = ? WHERE id = ?", (text, sha, i))
             _event(db, i, "prompt updated", "the round's prompt changed on the site; this job now runs the new one")

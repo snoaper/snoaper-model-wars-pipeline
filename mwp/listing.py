@@ -146,10 +146,14 @@ def ran_busy(record):
 
 
 def card(record, round_, title, play_url):
-    """The result card, as the site's catalog has them."""
+    """The result card, as the site's catalog has them. A follow-up's card shows its two parts added together."""
     model, engine, tokens, cost = record["model"], record["engine"], record["tokens"], record["cost"]
     eng = ENGINES.get(engine.get("name"), engine.get("name") or "an engine")
     usd = cost.get("api_equivalent_usd")
+    elapsed = (record.get("timing") or {}).get("elapsed_seconds")
+    both = record.get("combined") if record.get("follow_up") else None
+    if both:
+        tokens, usd, elapsed = both["tokens"], both.get("cost_usd"), both.get("elapsed_seconds")
     quant = model.get("quantization")
     name = engine.get("name")
     if engine.get("hosted"):
@@ -180,7 +184,9 @@ def card(record, round_, title, play_url):
     if ran_busy(record):
         lines.append("The Mac was busy with other work when this run started, so its time may be slower than on a "
                      "quiet Mac.")
-    elapsed = (record.get("timing") or {}).get("elapsed_seconds")
+    if both:
+        from . import followup
+        lines.append(followup.note(record))
     return {
         "id": result_id(record["run_id"]),
         "model": model_name(model),

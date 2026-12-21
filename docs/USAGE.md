@@ -115,6 +115,19 @@ Puts a done, held, blocked, failed or stopped job back in the queue with fresh a
 History keeps its saved wording. Other jobs take the round's current wording. Retries keep the wrapper setting.
 
 ```bash
+./mw followup prompts/follow-ups/printed-5kg-tower-gcode.md 936 937 938
+```
+
+Follows up finished runs instead of redoing them, when a round asks for more after they ran. Each job's model gets
+a new sealed run with its own files back and the follow-up request, which quotes the round's prompt as it had it.
+The model doesn't remember the first run: every sandbox is deleted when its run ends. The files come back from
+the upload service, checked against the hashes this Mac recorded. A follow-up prompt (`kind: follow-up`) names its
+round and `round_task_sha256`, the round's new task. It runs only while this Mac's copy of the round's prompt is
+that task, so put the new wording on the site first. The follow-up's card shows the two parts' time, tokens and
+cost added together, and says so. Then the first run's card comes down; its files stay stored. Each part keeps its
+own figures in its record, so lifetime totals don't count anything twice.
+
+```bash
 ./mw worker
 ```
 
@@ -363,7 +376,7 @@ Run figures come from `data/live.json`, which the run writes as it goes; lifetim
 
 ## What the sandbox allows
 
-- **Reads:** macOS system files, the Command Line Tools (python3, git), the Codex CLI, Blender and its run guard (when Blender is installed), and the run's own folder.
+- **Reads:** macOS system files, the Command Line Tools (python3, git), the Codex CLI, Blender and its run guard (when Blender is installed), PrusaSlicer and its printer profiles (when PrusaSlicer is installed), and the run's own folder.
 - **Writes:** the run's own folder only.
 - **Network:** the engine proxy on port 52416, and a few localhost ports (3000, 4173, 5000, 5173, 8000, 8080, 8888) so a model can serve its own build.
 - **Everything else is denied:** your home folder, other runs, this project, the internet, exo, both Ollama servers, and anything on this Mac's network address. So are the window server, LaunchServices and the GPU: a run can't open windows or start apps outside the sandbox.
@@ -371,3 +384,13 @@ Run figures come from `data/live.json`, which the run writes as it goes; lifetim
 ### Blender in a run
 
 When Blender is installed in `data/engines/blender/<version>/Blender.app` (the newest version there is used), every run has a `blender` command, and a round whose task names Blender is told so in the pipeline's instructions. The sandbox gives runs no GPU, and Blender aborts when its GPU renderers are refused one. So every Blender in a run loads `mwp/blender_guard/startup/mwp_run_guard.py`, through `BLENDER_SYSTEM_SCRIPTS`. Just before each render, it switches Eevee, Workbench and Cycles on the GPU to Cycles on the CPU, puts the compositor on the CPU, and leaves out Freestyle and Grease Pencil. It also makes `gpu.init()` raise a plain error. Each change is printed in Blender's output. `tests/run_limits_test.py` starts Blender inside the sandbox and checks the guard loads.
+
+### A slicer in a run
+
+When PrusaSlicer is installed in `data/engines/prusaslicer/<version>/PrusaSlicer.app`, every run has an
+`sv04-slice` command, and a round whose task asks for G-code is told so. It slices an STL for a Sovol SV04 in
+single mode with its left extruder, printing PLA. The printer's settings are in
+`mwp/slicer_profiles/sovol-sv04-single-left.ini`: the bed, height, start and end code, limits and retraction, all
+taken from Sovol's own Cura profile for that printer, with `T0` added first. The run chooses the print settings
+with PrusaSlicer's options. It reports the filament used and the print time. `tests/follow_up_test.py` slices
+inside the sandbox.

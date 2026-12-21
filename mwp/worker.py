@@ -252,9 +252,20 @@ def run_one(job, q, log=stamp):
 
     log(f"job #{job['id']}: {job['model']} · {job['prompt_id']} · effort {job['effort']} (attempt {attempt})")
     try:
+        follow_up = None
+        if job["follow_up_of"] is not None:
+            # A follow-up starts from the first run's own files, fetched back and checked against this Mac's ledger.
+            from . import followup
+            info["follow_up_of"] = job["follow_up_of"]
+            try:
+                first = queue.get(job["follow_up_of"])
+                follow_up = followup.fetch_original(dict(first) if first else {"id": job["follow_up_of"]})
+            except followup.FollowUpError as e:
+                raise RunBlocked(str(e))
         record, bundle = run_job(job["model"], str(prompt_file), job["effort"], engine=job["engine"],
                                  timeout_min=job["timeout_min"], log=log, job=info, quiet=q, on_start=on_start,
-                                 prompt_source=job["prompt_file"], context=job["context"], intelligence_wrapper=wrapped)
+                                 prompt_source=job["prompt_file"], context=job["context"], intelligence_wrapper=wrapped,
+                                 follow_up=follow_up)
     except RunBlocked as e:
         live.end("waiting" if e.transient else "blocked", str(e), job_id=job["id"])
         if e.transient:

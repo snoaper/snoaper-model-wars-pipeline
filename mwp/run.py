@@ -9,7 +9,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import blender, claude_code, codex, config, intelligence, listing, live, package, pricing, quiet, sandbox, telemetry
+from . import blender, claude_code, codex, config, followup, intelligence, listing, live, package, pricing, quiet, sandbox, slicer, telemetry
 from .egress import EgressGate
 from .engines import EngineError, route
 from .package import scan_for_sign_ins
@@ -32,7 +32,11 @@ def iso(t):
 
 def load_prompt(path):
     """A prompt file: optional frontmatter (id, category, title, internet) then the task text."""
-    text = Path(path).read_text()
+    return parse_prompt(Path(path).read_text(), Path(path).stem)
+
+
+def parse_prompt(text, default_id=None):
+    """A prompt file's text: (frontmatter, task)."""
     meta = {}
     m = re.match(r"^---\n(.*?)\n---\n(.*)$", text, re.S)
     if m:
@@ -41,7 +45,8 @@ def load_prompt(path):
                 k, v = line.split(":", 1)
                 meta[k.strip()] = v.strip()
         text = m.group(2)
-    meta.setdefault("id", Path(path).stem)
+    if default_id:
+        meta.setdefault("id", default_id)
     meta["internet"] = str(meta.get("internet", "false")).lower() in ("true", "yes", "1")
     return meta, text.strip()
 
@@ -193,7 +198,7 @@ def compose_prompt(task, workspace, isolation_block=True, inputs=()):
     middle = f"{block}\n\n" if block else ""
     staged = (f"The supplied starter files are already in your workspace: {', '.join(inputs)}. Build on them there.\n\n"
               if inputs else "")
-    tools = blender.note(task)
+    tools = "\n\n".join(n for n in (blender.note(task), slicer.note(task)) if n)
     tools = f"{tools}\n\n" if tools else ""
     return (f"{task}\n\n{middle}Your assigned workspace is: {workspace}\n\n{staged}{tools}{DELIVERY}\n\n"
             "Begin now. When finished, report the paths of all files you created.\n")
@@ -241,13 +246,26 @@ def preflight(model_id, effort, engine="auto", log=print, context=None, intellig
 
 
 def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEFAULT_TIMEOUT_MIN, force=False,
-            log=print, job=None, quiet=None, on_start=None, prompt_source=None, context=None, intelligence_wrapper=False):
+            log=print, job=None, quiet=None, on_start=None, prompt_source=None, context=None, intelligence_wrapper=False,
+            follow_up=None):
     """Run one job. job and quiet (the machine-quiet check) are recorded when the worker runs it; on_start(run_id,
-    run_dir, bundle) lets the worker note where the run lives, so an interrupted run can be cleaned up."""
+    run_dir, bundle) lets the worker note where the run lives, so an interrupted run can be cleaned up.
+    follow_up (followup.fetch_original): the first run this one follows up, whose files it starts from."""
     config.ensure_dirs()
     timeout_min = run_limit_min(timeout_min)
     prompt_meta, task = load_prompt(prompt_path)
     prompt_kind = prompt_meta.get("kind", "benchmark")
+    listed_task = None
+    if follow_up is not None or prompt_kind == "follow-up":
+        if follow_up is None or prompt_kind != "follow-up" or intelligence_wrapper:
+            raise RunBlocked("A follow-up prompt runs only as a follow-up of a finished run, without the wrapper.")
+        if not prompt_meta.get("category"):   # a follow-up is in its first run's category
+            prompt_meta["category"] = (follow_up["record"].get("prompt") or {}).get("category")
+        try:
+            listed_task = followup.round_task(prompt_meta)   # the round's task now, which the two parts answer
+            task = followup.request(task, follow_up)
+        except followup.FollowUpError as e:
+            raise RunBlocked(str(e))
     if intelligence_wrapper and config.settings().get("intelligence_wrapper_on") is not True:
         raise RunBlocked("The intelligence wrapper is switched off in Settings.")
     if intelligence_wrapper and (engine not in ("auto", "exo", "ollama") or prompt_kind == "test"):
@@ -273,6 +291,8 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         (run_dir / sub).mkdir(parents=True, exist_ok=True)
     if intelligence_wrapper:
         run_id += "-wrapped"
+    if follow_up is not None:
+        run_id += "-follow-up"
     bundle = (config.WRAPPED_RUNS if intelligence_wrapper else config.OUTBOX) / run_id
     bundle.mkdir(parents=True)
     log(f"run {run_id}")
@@ -327,7 +347,13 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         task = listing.task_of(task)
         # Only pipeline tests (such as the escape test) may leave out the isolation block.
         with_block = not (prompt_kind == "test" and str(prompt_meta.get("isolation_block", "true")).lower() == "false")
-        staged = stage_inputs(prompt_meta, workspace, verify=intelligence_wrapper)
+        if follow_up is not None:
+            try:
+                staged = followup.unpack(follow_up, workspace)   # the first run's own files, checked
+            except followup.FollowUpError as e:
+                raise RunBlocked(str(e))
+        else:
+            staged = stage_inputs(prompt_meta, workspace, verify=intelligence_wrapper)
         prompt_text = compose_prompt(task, os.path.realpath(workspace), isolation_block=with_block, inputs=list(staged))
         (bundle / "prompt.txt").write_text(prompt_text)
         prompt_sha = package.sha256_file(bundle / "prompt.txt")
@@ -540,6 +566,23 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                       "total_bytes": sum(f.get("bytes", 0) for f in files), "zip": zip_info, "entry_file": entry_file},
         })
         record["isolation"]["setup_note"] = "self-test ran inside this run's sandbox just before the prompt"
+        if follow_up is not None:
+            first = follow_up["record"]
+            fp = first.get("prompt") or {}
+            # Listed as the round's task now, which the two parts answer together; what each part was sent is kept.
+            record["prompt"].update({
+                "task": listed_task, "task_sha256": listing.task_sha(listed_task),
+                "sent_as": "in two parts: the first run was sent the round's earlier task; this follow-up was sent "
+                           "its files back and the request in prompt.txt",
+                "parts": [{"part": 1, "run_id": first.get("run_id"), "task": fp.get("task"),
+                           "task_sha256": fp.get("task_sha256")},
+                          {"part": 2, "run_id": run_id, "request": task, "sha256": prompt_sha,
+                           "follow_up_file": prompt_meta["id"]}]})
+            record["follow_up"] = {"of_run": first.get("run_id"), "of_job": (follow_up.get("job") or {}).get("id"),
+                                   "asked_for": prompt_meta.get("asked_for"),
+                                   "first_run": followup.part(first),
+                                   "first_run_files_sha256": (first.get("build") or {}).get("zip", {}).get("sha256")}
+            record["combined"] = followup.combine(first, record)
         if hosted:
             record["isolation"]["network_note"] = (
                 f"the run could reach only {', '.join(proxy.hosts)} (port 443), through the pipeline's gate; "

@@ -428,7 +428,7 @@ def prompt_titles():
                 continue
             title = meta.get("title") or meta["id"]
             out[meta["id"]] = title
-            if meta.get("round"):
+            if meta.get("round") and meta.get("kind") != "follow-up":   # a follow-up names the round it adds to
                 out["round:" + meta["round"]] = title
         return out
     return cached("prompts", 120, get)

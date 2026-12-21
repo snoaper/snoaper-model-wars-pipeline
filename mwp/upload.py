@@ -321,6 +321,16 @@ def publish(bundle, delete_after=True, log=print):
         listed = {"round": round_["id"], "result_id": result["id"], "title": result["title"],
                   "catalog_verified": True}
         log(f"listed {run_id} under the round {round_['id']} as “{result['title']}”")
+        first = (record.get("follow_up") or {}).get("of_run")
+        if first:
+            # A follow-up's card shows both parts, so the first run's card comes down (its files stay stored).
+            try:
+                unlist(first)
+                listed["replaces"] = {"run_id": first, "unlisted": True}
+                log(f"took {first}'s card down: this follow-up's card shows both parts")
+            except UploadError as e:
+                listed["replaces"] = {"run_id": first, "unlisted": False, "error": str(e)}
+                log(f"couldn't take {first}'s card down ({e}); both cards show until it's taken down")
     else:
         log(f"stored {run_id} but not listed: {not_listed}")
 

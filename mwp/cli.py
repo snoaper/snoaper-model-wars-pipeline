@@ -313,6 +313,16 @@ def cmd_retry(a):
     return 0 if jid else 1
 
 
+def cmd_followup(a):
+    from . import queue
+    bad = 0
+    for job_id in a.jobs:
+        jid, why = queue.add_follow_up(job_id, a.prompt)
+        print(f"job #{jid}: follow-up of job #{job_id}, first in line" if jid else f"job #{job_id}: {why}")
+        bad += 0 if jid else 1
+    return 1 if bad else 0
+
+
 def cmd_quiet(a):
     from . import quiet
     r = quiet.check()
@@ -545,6 +555,11 @@ def main(argv=None):
     t = sub.add_parser("retry", help="put a finished, held, blocked or failed job back in the queue")
     t.add_argument("job", type=int)
     t.set_defaults(fn=cmd_retry)
+    fu = sub.add_parser("followup", help="send finished runs' models their own work back with a follow-up request "
+                                         "(a prompt in prompts/follow-ups/); their cards then show both parts")
+    fu.add_argument("prompt", help="the follow-up prompt file")
+    fu.add_argument("jobs", type=int, nargs="+", help="the finished jobs to follow up")
+    fu.set_defaults(fn=cmd_followup)
 
     db = sub.add_parser("dashboard", help="the live dashboard, on this Mac only (http://127.0.0.1:8787/)")
     db.add_argument("--port", type=int, default=8787)
