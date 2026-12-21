@@ -496,6 +496,8 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                     break
                 q = quiet.check()
                 busy_ok = skip_quiet or not config.settings().get("only_when_quiet", True)   # read each time: applies at the next check
+                if must_wait(q, busy_ok, skip_quiet):
+                    busy_ok = False   # a hot Mac holds the round even when Settings let rounds share the Mac
                 if busy_ok and not q["quiet"]:
                     q["skipped"] = ("the quiet check was skipped for this run (mw worker --skip-quiet), so its timings may be skewed"
                                     if skip_quiet else "'Only run when this Mac has the GPU to itself' is off in Settings, so this run shared the Mac "
@@ -636,6 +638,12 @@ def start_from_button():
     threading.Thread(target=p.wait, daemon=True).start()   # no zombie when it ends
     RUN_BUTTON.write_text(json.dumps({"pid": p.pid, "at": time.time()}))
     return True, p.pid
+
+
+def must_wait(q, busy_ok, skip_quiet):
+    """Whether the quiet check q holds the next round. A busy Mac holds it unless Settings (or --skip-quiet) allow
+    that; a hot one holds it either way, so the Mac cools between rounds. Only --skip-quiet, by hand, starts one hot."""
+    return not q["quiet"] and (not busy_ok or (bool(q.get("too_hot")) and not skip_quiet))
 
 
 def set_stop_after(on):

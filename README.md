@@ -278,6 +278,10 @@ python3 tests/void_run_test.py
 ```
 
 ```bash
+python3 tests/heat_test.py
+```
+
+```bash
 python3 tests/queue_search_test.py
 ```
 

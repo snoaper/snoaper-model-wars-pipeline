@@ -161,7 +161,22 @@ Every run stops after 3 hours in all and is recorded as "timeout". It stops soon
 
 A reply that grows past the run's context window is cut off there, and the run is stopped and recorded as failed. By then the model can no longer see the start of its own instructions, and Ollama would otherwise drop the oldest part and keep generating: on 20 December one reply ran for six hours that way, to 400,000 tokens, with nothing written. That's why both limits exist.
 
-While a local run builds, the worker looks at the Mac every 30 seconds, by the same rules as the quiet check before a run starts, leaving out the run itself, its engine and the pipeline. A look counts as disturbed when the Mac is on battery, in Low Power Mode or throttled for heat; when another program uses more than a full core, or other programs together more than a quarter of all cores; when other heavy work is running (test browsers, builds, other model servers); or when other programs took more than 10% of the GPU (macOS's GPU driver counts each program's GPU time). If the run was disturbed for 2 minutes in all, its timings don't stand: the run is **void**. Nothing is sent, History shows it as "Void · redone" with what disturbed it, and its job goes back first in line without using up an attempt. After 3 voids in a row, the job waits in History as "Void", where Retry puts it back. This applies while **Only run when this Mac has the GPU to itself** is on (the default). With it off, runs start whatever else is going on, so a disturbance is recorded in the run's record but doesn't void it. Runs on a provider's servers aren't voided: the model's speed there doesn't depend on this Mac.
+While a local run builds, the worker looks at the Mac every 30 seconds, by the same rules as the quiet check before a run starts, leaving out the run itself, its engine and the pipeline. A look counts as disturbed when the Mac is on battery, in Low Power Mode or too hot (see below); when another program uses more than a full core, or other programs together more than a quarter of all cores; when other heavy work is running (test browsers, builds, other model servers); or when other programs took more than 10% of the GPU (macOS's GPU driver counts each program's GPU time). If the run was disturbed for 2 minutes in all, its timings don't stand: the run is **void**. Nothing is sent, History shows it as "Void · redone" with what disturbed it, and its job goes back first in line without using up an attempt. After 3 voids in a row, the job waits in History as "Void", where Retry puts it back. This applies while **Only run when this Mac has the GPU to itself** is on (the default). With it off, runs start whatever else is going on, so a disturbance is recorded in the run's record but doesn't void it. Runs on a provider's servers aren't voided: the model's speed there doesn't depend on this Mac.
+
+### Heat
+
+The pipeline reads macOS's own heat reading, its *thermal pressure*: normal, moderate, heavy, trapping or sleeping
+(`notifyutil -g com.apple.system.thermalpressurelevel` prints it as 0 to 4). Apple Silicon Macs don't report pmset's CPU
+speed limit, which the pipeline read until 21 December 2026, so on them that check never fired. An Intel Mac's speed limit
+still counts.
+
+- **Before a round:** at heavy or hotter, the round waits and the worker looks again every 5 minutes, so the Mac cools
+  down between rounds. This applies even with **Only run when this Mac has the GPU to itself** off; only
+  `mw worker --skip-quiet`, by hand, starts a round on a hot Mac.
+- **During a run:** each look at heavy or hotter counts as disturbed, so 2 minutes of it make the run void, as above,
+  and it's redone once the Mac has cooled. History says "this Mac was too hot during the run".
+- The reading at the start is kept in each run's record (`thermal_pressure`). `./mw quiet` shows it.
+- The limit is `max_thermal_pressure` in `mwp/config.py` (1, moderate).
 
 A run's generation speed is the engine's output tokens over the time from the first streamed piece to the end of each reply. Until 20 December it ran only to the last streamed piece, and since engines can send part of a reply at once (a tool call's arguments), some recorded top speeds came out too high, over 1,000 tokens a second for a few MedGemma2 runs. Speeds aren't sent to the site.
 
@@ -242,7 +257,8 @@ With publishing enabled the worker uploads eligible bundles in `data/outbox/` an
 3. Uploads any checked runs still waiting in the outbox.
 4. Until the queue is empty:
    1. Checks that the Mac is quiet:
-      - on mains power, with Low Power Mode off and no thermal speed limit;
+      - on mains power, with Low Power Mode off;
+      - not too hot: macOS's thermal pressure is normal or moderate (see [Heat](#heat));
       - CPU under 25% busy and GPU under 15%;
       - no other heavy work running: test browsers, builds, other model servers, virtual machines.
 

@@ -1479,7 +1479,7 @@ function settingsForm() {
       ${sfield("daily_at", "Daily start time", "When the pipeline starts by itself", "time")}
       ${sfield("model_folder_limit_gb", "Model folder limit (GB)", "How much space downloaded models may take", "number", 'min="10" step="1" inputmode="numeric"')}</div>
       <label class="scheck" for="sf-only_when_quiet"><input id="sf-only_when_quiet" type="checkbox" aria-describedby="sf-only_when_quiet-note" ${st.only_when_quiet !== false ? "checked" : ""}>Only run when this Mac has the GPU to itself</label>
-      <span class="note" id="sf-only_when_quiet-note">On (recommended): a round waits until no other heavy work is using the GPU, CPU or memory, so its time and speed are genuine. Off: rounds run alongside other work, and each one's record and result card say the Mac was busy.</span>
+      <span class="note" id="sf-only_when_quiet-note">On (recommended): a round waits until no other heavy work is using the GPU, CPU or memory, so its time and speed are genuine. Off: rounds run alongside other work, and each one's record and result card say the Mac was busy. Either way, a round waits while the Mac is too hot.</span>
     </fieldset>
     <fieldset><legend>Experiments</legend>
       <label class="scheck" for="sf-intelligence_wrapper_on"><input id="sf-intelligence_wrapper_on" type="checkbox" aria-describedby="sf-intelligence_wrapper_on-note" ${st.intelligence_wrapper_on === true ? "checked" : ""}>Intelligence wrapper</label>

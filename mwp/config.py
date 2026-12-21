@@ -175,6 +175,8 @@ QUIET = {
     "max_process_cpu_pct": 80,   # any one other process (100 = one full core)
     "heavy_process_gb": 2.0,     # test browsers, builds or model servers holding this much memory
     "max_gpu_other_pct": 10,     # during a run: the GPU time other processes may take (the run's own is left out)
+    "max_thermal_pressure": 1,   # macOS's heat reading: 0 normal, 1 moderate, 2 heavy, 3 trapping, 4 sleeping. Above
+                                 # this a round waits for the Mac to cool, and a running one counts as disturbed
 }
 # While a local run builds, the Mac is looked at every RUN_WATCH_S seconds (quiet.RunWatch). If other work disturbed it
 # for VOID_AFTER_MIN minutes in all, the run's timings don't stand: it's void, nothing is sent, and it's redone first in

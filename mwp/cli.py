@@ -318,7 +318,7 @@ def cmd_quiet(a):
     r = quiet.check()
     m = r["measurements"]
     print(f"power: {m['power_source']}, Low Power Mode {'on' if m['low_power_mode'] else 'off'}, "
-          f"CPU speed limit {m['cpu_speed_limit_pct']}%")
+          f"CPU speed limit {m['cpu_speed_limit_pct']}%, heat: {m.get('thermal_pressure_name') or 'unknown'}")
     print(f"CPU busy: {m['cpu_busy_pct']}%   GPU busy: {m['gpu_busy_pct']}% (samples {m['gpu_samples']})")
     print(f"heavy work: {', '.join(m['heavy_processes']) or 'none'}")
     print("machine quiet: YES" if r["quiet"] else "machine quiet: NO\n  " + "\n  ".join(r["reasons"]))

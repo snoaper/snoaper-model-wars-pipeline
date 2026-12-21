@@ -1,7 +1,7 @@
 """The machine-quiet check: a job only starts when nothing else would skew its timings.
 
 Checked before every queued job (and recorded with the run):
-- on mains power, not in Low Power Mode, and not throttled for heat;
+- on mains power, not in Low Power Mode, and not too hot (macOS's thermal pressure no higher than moderate);
 - the CPU is mostly idle and no single other process is busy;
 - the GPU is mostly idle;
 - no heavy work is running: test browsers, builds, other model servers (including a model loaded in the Ollama app).
@@ -34,6 +34,24 @@ def _sh(args, timeout=30):
         return subprocess.run(args, capture_output=True, text=True, timeout=timeout).stdout
     except Exception:
         return ""
+
+
+# macOS's thermal pressure levels (OSThermalNotification.h), as its notify key reports them on a Mac
+THERMAL_NAMES = ["normal", "moderate", "heavy", "trapping", "sleeping"]
+HEAT = ("heat", "throttled for heat")   # how heat reasons start, in RunWatch's looks
+
+
+def thermal_pressure():
+    """macOS's own heat reading, the one apps are told about: 0 normal, 1 moderate, 2 heavy, 3 trapping, 4 sleeping.
+    None if it can't be read. Apple Silicon Macs never report pmset's CPU speed limit, so this is the heat reading
+    that works on them (checked on this M5 Max on 21 December 2026)."""
+    m = re.search(r"thermalpressurelevel\s+(\d+)", _sh(["/usr/bin/notifyutil", "-g",
+                                                         "com.apple.system.thermalpressurelevel"], timeout=5))
+    return int(m.group(1)) if m else None
+
+
+def thermal_name(level):
+    return THERMAL_NAMES[level] if level is not None and 0 <= level < len(THERMAL_NAMES) else f"level {level}"
 
 
 def _descendants(pids):
@@ -102,8 +120,15 @@ def check(t=None):
     therm = _sh(["pmset", "-g", "therm"])
     lim = re.search(r"CPU_Speed_Limit\s*=\s*(\d+)", therm)
     m["cpu_speed_limit_pct"] = int(lim.group(1)) if lim else 100
-    if m["cpu_speed_limit_pct"] < 100:
+    hot = m["cpu_speed_limit_pct"] < 100   # Intel Macs report this; Apple Silicon ones don't
+    if hot:
         reasons.append(f"the CPU is throttled for heat ({m['cpu_speed_limit_pct']}% speed)")
+    m["thermal_pressure"] = lvl = thermal_pressure()
+    m["thermal_pressure_name"] = None if lvl is None else thermal_name(lvl)
+    if lvl is not None and lvl > t["max_thermal_pressure"]:
+        hot = True
+        reasons.append(f"the Mac is too hot ({thermal_name(lvl)} thermal pressure); a round waits until it has cooled "
+                       f"to {thermal_name(t['max_thermal_pressure'])}")
 
     m["cpu_busy_pct"] = cpu_busy_pct()
     if m["cpu_busy_pct"] is not None and m["cpu_busy_pct"] > t["max_cpu_busy_pct"]:
@@ -136,7 +161,7 @@ def check(t=None):
     if busy:
         reasons.append("another process is busy: " + ", ".join(sorted(busy)))
     m["thresholds"] = dict(t)
-    return {"quiet": not reasons, "reasons": reasons, "measurements": m}
+    return {"quiet": not reasons, "too_hot": hot, "reasons": reasons, "measurements": m}
 
 
 def gpu_time_by_pid():
@@ -169,13 +194,17 @@ def _power_reasons(t):
     lim = re.search(r"CPU_Speed_Limit\s*=\s*(\d+)", _sh(["pmset", "-g", "therm"]))
     if lim and int(lim.group(1)) < 100:
         out.append("throttled for heat")
+    lvl = thermal_pressure()
+    if lvl is not None and lvl > t.get("max_thermal_pressure", 1):
+        out.append(f"heat ({thermal_name(lvl)} thermal pressure)")
     return out
 
 
 class RunWatch:
     """Watches the Mac while a run builds, so other work can't slow a run unseen. Every interval_s it notes what
     everything other than the run (its sandbox, its engine, this pipeline) is doing, by the quiet check's rules: a
-    look counts as disturbed when the Mac is on battery, in Low Power Mode or throttled for heat; when another
+    look counts as disturbed when the Mac is on battery, in Low Power Mode or too hot (thermal pressure over
+    max_thermal_pressure, or throttled for heat); when another
     process is over max_process_cpu_pct, or other processes together are over max_cpu_busy_pct of all cores; when
     other heavy work is running; or when other processes took over max_gpu_other_pct of the GPU since the last look.
     summary() says for how long it was disturbed, by what, and whether that makes the run void."""
@@ -271,14 +300,18 @@ class RunWatch:
                 "disturbed_seconds": seconds, "void_after_seconds": self.void_after_s,
                 "by": [{"what": what, "seconds": n * self.interval_s} for what, n in worst],
                 "void": self.disturbed > 0 and seconds >= self.void_after_s,
-                "rules": {k: self.t[k] for k in ("max_process_cpu_pct", "max_cpu_busy_pct", "heavy_process_gb",
-                                                 "max_gpu_other_pct", "require_ac_power")}}
+                "rules": {k: self.t.get(k) for k in ("max_process_cpu_pct", "max_cpu_busy_pct", "heavy_process_gb",
+                                                     "max_gpu_other_pct", "require_ac_power", "max_thermal_pressure")}}
 
 
 def void_reason(summary):
     """The plain reason a disturbed run is void, for its job and History."""
     mins = summary["disturbed_seconds"] / 60
     what = ", ".join(f"{b['what']} for {b['seconds'] / 60:g} min" for b in summary["by"][:3])
-    return (f"void: other work on this Mac disturbed the run for {mins:g} minutes ({what}), so its timings don't "
-            "stand; nothing was sent, and it's redone first in line")
+    heat = [b for b in summary["by"] if b["what"].startswith(HEAT)]
+    cause = ("other work on this Mac disturbed the run" if not heat
+             else "this Mac was too hot during the run" if len(heat) == len(summary["by"])
+             else "heat and other work on this Mac disturbed the run")
+    return (f"void: {cause} for {mins:g} minutes ({what}), so its timings don't stand; nothing was sent, and it's "
+            "redone first in line")
 
