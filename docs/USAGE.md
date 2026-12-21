@@ -178,6 +178,10 @@ still counts.
 - The reading at the start is kept in each run's record (`thermal_pressure`). `./mw quiet` shows it.
 - The limit is `max_thermal_pressure` in `mwp/config.py` (1, moderate).
 
+To keep the Mac cool altogether, untick **Settings > This Mac > Run local models on this Mac**. Then only frontier
+models run: they think on their providers' servers, so the Mac only runs their sandbox and build steps. Local rounds
+wait in Queue, saying why, and the worker stops once nothing else is left. Tick it again to bring them back.
+
 A run's generation speed is the engine's output tokens over the time from the first streamed piece to the end of each reply. Until 20 December it ran only to the last streamed piece, and since engines can send part of a reply at once (a tool call's arguments), some recorded top speeds came out too high, over 1,000 tokens a second for a few MedGemma2 runs. Speeds aren't sent to the site.
 
 Only complete runs are sent to snoaper.uk. A stalled, timed-out or failed run gets one try: its job is marked failed with the reason (for example "stalled: stopped after 20 minutes with no activity; nothing was sent"), you get a notification, and it isn't queued again by itself. `./mw retry <job>` puts it back in the queue.

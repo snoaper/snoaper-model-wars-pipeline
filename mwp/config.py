@@ -56,6 +56,9 @@ DEFAULT_SETTINGS = {
     "only_when_quiet": True,                # a round starts only when the Mac has the GPU (and CPU) to itself, so its
                                             # timings are genuine. False: rounds run alongside other work, and their
                                             # record and card say the Mac was busy.
+    "local_runs_on": True,                  # local models (Ollama, exo) run on this Mac's GPU. False: only frontier
+                                            # models run (they think on their providers' servers, so the Mac stays
+                                            # cool); local rounds wait in the queue until it's on again
     "intelligence_wrapper_on": False,       # the intelligence wrapper (a local model reviews its own build in a second
                                             # pass; trials stay on this Mac). Off: no job can use it, and its controls
                                             # are hidden. Switched on in Settings.

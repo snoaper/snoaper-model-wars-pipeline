@@ -485,9 +485,11 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                     for j in (j for j in jobs if j["intelligence_wrapper"]):
                         queue.wait(j["id"], queue.WRAPPER_OFF)
                     jobs = [j for j in jobs if not j["intelligence_wrapper"]]
+                jobs = hold_local(jobs)
                 if not jobs:
+                    paused = queue.local_paused()
                     later = [j for j in queue.jobs(["queued", "waiting"])
-                             if j["not_before"] > time.time() and not switched_off(j)]
+                             if j["not_before"] > time.time() and not switched_off(j) and not (paused and queue.local(j))]
                     soonest = min((j["not_before"] for j in later), default=None)
                     if soonest and soonest - time.time() < wait_min * 60:
                         _nap(max(1, soonest - time.time()))
@@ -638,6 +640,17 @@ def start_from_button():
     threading.Thread(target=p.wait, daemon=True).start()   # no zombie when it ends
     RUN_BUTTON.write_text(json.dumps({"pid": p.pid, "at": time.time()}))
     return True, p.pid
+
+
+def hold_local(jobs):
+    """While local models are paused in Settings, their rounds wait (with the reason shown in Queue) and only the
+    frontier ones are worked on. Once nothing else is left, the worker stops as for an empty queue."""
+    if not queue.local_paused():
+        return jobs
+    for j in jobs:
+        if queue.local(j):
+            queue.wait(j["id"], queue.LOCAL_OFF)
+    return [j for j in jobs if not queue.local(j)]
 
 
 def must_wait(q, busy_ok, skip_quiet):

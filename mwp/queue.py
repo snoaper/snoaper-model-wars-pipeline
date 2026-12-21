@@ -26,6 +26,8 @@ READY = ("queued", "waiting")
 OPEN = ("queued", "waiting", "running")
 WRAPPER_HELP = "the intelligence wrapper is only available for local rounds, excluding pipeline tests"
 WRAPPER_OFF = "the intelligence wrapper is switched off in Settings"
+LOCAL_OFF = "local models are paused in Settings (Run local models on this Mac): only frontier models run"
+LOCAL_ENGINES = ("auto", "ollama", "exo")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -101,6 +103,16 @@ def connect():
 def _event(db, job_id, event, detail=None):
     db.execute("INSERT INTO events (job_id, at, event, detail) VALUES (?, ?, ?, ?)",
                (job_id, now_iso(), event, detail if detail is None or isinstance(detail, str) else json.dumps(detail)))
+
+
+def local(job):
+    """A round that runs on this Mac's GPU (Ollama or exo), not on a frontier provider's servers."""
+    return job["engine"] in LOCAL_ENGINES
+
+
+def local_paused():
+    """Settings > Run local models on this Mac is off: local rounds wait and only frontier ones are worked on."""
+    return config.settings().get("local_runs_on", True) is False
 
 
 def wrapper_on():

@@ -282,6 +282,10 @@ python3 tests/heat_test.py
 ```
 
 ```bash
+python3 tests/local_pause_test.py
+```
+
+```bash
 python3 tests/queue_search_test.py
 ```
 

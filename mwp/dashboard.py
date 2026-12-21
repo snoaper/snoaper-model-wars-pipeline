@@ -284,6 +284,7 @@ def save_settings(body):
               "daily_at": "Daily start time", "upload_on": "Upload", "publish": "Publishing",
               "only_when_quiet": "Only run when this Mac has the GPU to itself",
               "intelligence_wrapper_on": "Intelligence wrapper",
+              "local_runs_on": "Run local models on this Mac",
               "usage_floor_chatgpt": "ChatGPT: keep at least", "usage_floor_claude": "Claude: keep at least",
               "usage_floor_google": "Google: keep at least", "usage_floors": "Keep at least"}
     unknown = [k for k in body if k not in labels]
@@ -291,7 +292,7 @@ def save_settings(body):
         return False, "can't change " + ", ".join(sorted(unknown))
     ch = {}
     for k, v in body.items():
-        if k in ("upload_on", "only_when_quiet", "intelligence_wrapper_on"):
+        if k in ("upload_on", "only_when_quiet", "intelligence_wrapper_on", "local_runs_on"):
             if not isinstance(v, bool):
                 return False, f"{labels[k]}: on or off"
             ch[k] = v
