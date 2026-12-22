@@ -72,7 +72,8 @@ Check each of these before you change anything, and tell me what you found.
    `UPLOAD_TOKEN_SHA256`.
 5. **Deploy.** From `site-worker/`, run `npx wrangler deploy -c wrangler.local.toml`. If wrangler asks for a
    workers.dev name, ask me what I want. If the workers.dev address it prints differs from `PLAY_ORIGIN`, fix
-   `PLAY_ORIGIN` and deploy again.
+   `PLAY_ORIGIN` and deploy again. If this Worker was deployed before it had rooms, read "Turning rooms on" in
+   `docs/UPLOAD.md` first, and ask me: that deploy can't be rolled back.
 6. **Check before turning it on.**
    - `curl -s -o /dev/null -w '%{http_code}' https://<my domain>/api/model-wars/runs` gives 401: refused without the
      token. 503 means `UPLOAD_TOKEN_SHA256` isn't set.

@@ -113,6 +113,16 @@ check("the Worker gets the token's fingerprint, never the token",
 check("the Worker is set up standalone, on the right storage",
       'STANDALONE = "1"' in deployed and 'main = "index.js"' in deployed and 'bucket_name = "model-wars-results"' in deployed
       and 'database_id = "11111111-2222-3333-4444-555555555555"' in deployed and 'account_id = "' + "a" * 32 + '"' in deployed)
+ROOMS = ('[[durable_objects.bindings]]\nname = "ROOMS"\nclass_name = "Room"\n',
+         '[[migrations]]\ntag = "rooms-1"\nnew_sqlite_classes = ["Room"]\n')
+site = ROOT / "site-worker"
+check("the Worker gets its rooms, by the names the code uses",
+      all(b in deployed for b in ROOMS) and "export class Room " in (site / "room.js").read_text()
+      and 'export { Room } from "./room.js";' in (site / "index.js").read_text()
+      and "env.ROOMS" in (site / "worker.js").read_text())
+template, guide = (site / "wrangler.toml").read_text(), (ROOT / "docs" / "UPLOAD.md").read_text()
+check("...and so do the template for your own site, and the lines the docs say to add",
+      all(b in template and b in guide for b in ROOMS))
 check("the token never appears in any command's arguments",
       token not in (TMP / "security-argv").read_text() and token not in (STATE / "calls").read_text())
 check("settings keep only the fingerprint", token not in config.SETTINGS_FILE.read_text())
