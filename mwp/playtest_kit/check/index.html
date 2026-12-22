@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Playtest check</title>
+<style>html, body { margin: 0; height: 100% } canvas { display: block; width: 100%; height: 100% }</style>
+<canvas width="320" height="180"></canvas>
+<script>
+// The page the kit tests itself with (selftest.js). It fills the window with one WebGL triangle: blue, then green once
+// another player in the room has sent a message, which each page does when a key goes down.
+const check = window.check = { renderer: "", keys: [], messages: [], players: 0, hidden: document.hidden };
+document.addEventListener("visibilitychange", () => (check.hidden = true));   // a hidden page's room would give its host's work away
+const gl = document.querySelector("canvas").getContext("webgl2");
+if (gl) {
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  check.renderer = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+  const program = gl.createProgram();
+  for (const [kind, text] of [
+    [gl.VERTEX_SHADER, "#version 300 es\nvoid main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4. - 1., 0., 1.); }"],
+    [gl.FRAGMENT_SHADER, "#version 300 es\nprecision mediump float; uniform vec3 paint; out vec4 colour; void main() { colour = vec4(paint, 1.); }"],
+  ]) {
+    const shader = gl.createShader(kind);
+    gl.shaderSource(shader, text);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+  }
+  gl.linkProgram(program);
+  gl.useProgram(program);
+  const paint = gl.getUniformLocation(program, "paint");
+  requestAnimationFrame(function draw() {
+    gl.uniform3fv(paint, check.messages.length ? [0, 1, 0] : [0, 0, 1]);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    requestAnimationFrame(draw);
+  });
+}
+const room = new URL("_rooms/" + new URLSearchParams(location.search).get("room") + "?name=check&max=2&v=1", document.baseURI);
+const socket = new WebSocket(room.href.replace(/^http/, "ws"));
+socket.onmessage = (event) => {
+  const data = JSON.parse(event.data);
+  if (data.t === "welcome") check.players = data.players.length;
+  if (data.t === "join") check.players += 1;
+  if (data.t === "msg") check.messages.push(data.m);
+};
+for (const kind of ["down", "up"]) {
+  addEventListener("key" + kind, (event) => {
+    if (event.repeat) return;
+    check.keys.push(kind + " " + event.code);
+    if (kind === "down") socket.send(JSON.stringify({ t: "msg", m: event.code }));
+  });
+}
+</script>
+</html>
