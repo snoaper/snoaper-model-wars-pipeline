@@ -47,6 +47,7 @@ def add(engine, words, **conditions):
 
 def work():
     lines = []
+    time.sleep(1.1)   # a run's id has its start in seconds, and these runs are quicker than that
     s = worker.work(wait_min=1, log=lines.append)
     return s, lines
 
