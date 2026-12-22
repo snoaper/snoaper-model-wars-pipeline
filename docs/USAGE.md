@@ -33,6 +33,12 @@ Shows what the pipeline knows about a model and which engine it routes to. `--me
 Proves the sandbox blocks your files, other runs, the internet, both Ollama servers, exo, and this Mac's network address.
 
 ```bash
+./mw playtest install
+```
+
+Installs the browser that some rounds give their models to play their own builds in (about 365 MB, once), and tries it inside the sandbox. `./mw playtest status` shows what's installed. See [A browser in a run](#a-browser-in-a-run).
+
+```bash
 ./mw run --model qwen4:35b-a3b --prompt prompts/games-viral-short-game.md --effort high
 ```
 
@@ -380,7 +386,7 @@ Run figures come from `data/live.json`, which the run writes as it goes; lifetim
 
 ## What the sandbox allows
 
-- **Reads:** macOS system files, the Command Line Tools (python3, git), the Codex CLI, Blender and its run guard (when Blender is installed), and the run's own folder.
+- **Reads:** macOS system files, the Command Line Tools (python3, git), the Codex CLI, Blender and its run guard (when Blender is installed), the play-testing browser (in a round that gives its models one), and the run's own folder.
 - **Writes:** the run's own folder only.
 - **Network:** the engine proxy on port 52416, and a few localhost ports (3000, 4173, 5000, 5173, 8000, 8080, 8888) so a model can serve its own build.
 - **Everything else is denied:** your home folder, other runs, this project, the internet, exo, both Ollama servers, and anything on this Mac's network address. So are the window server, LaunchServices and the GPU: a run can't open windows or start apps outside the sandbox.

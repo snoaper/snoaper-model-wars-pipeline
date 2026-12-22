@@ -486,6 +486,42 @@ def cmd_dashboard(a):
     return 0
 
 
+def _try_browser(a):
+    """Play-test a small page in a throwaway run folder, inside the sandbox, as each run with the browser does first."""
+    import shutil
+    from . import playtest
+    config.ensure_dirs()
+    rd = config.RUN_ROOT / "selftest"
+    for sub in ("workspace", "home", "codex-home", "tmp"):
+        (rd / sub).mkdir(parents=True, exist_ok=True)
+    try:
+        playtest.stage(rd)
+        sandbox.write_profile(rd, browser=True)
+        ok, detail = playtest.selftest(rd)
+    finally:
+        shutil.rmtree(rd, ignore_errors=True)
+    print(f"tried in the sandbox: {'' if ok else 'FAILED: '}{detail}")
+    return 0 if ok else 1
+
+
+def cmd_playtest(a):
+    """The browser a round can give its models to play their builds in (playtest.py)."""
+    from . import playtest
+    if a.action == "install":
+        try:
+            playtest.install()
+        except playtest.PlaytestError as e:
+            print(f"not installed: {e}", file=sys.stderr)
+            return 1
+    for name, version in playtest.versions().items():
+        print(f"  {name.replace('_', '-'):<16} {version or 'not installed'}")
+    ok, why = playtest.ready()
+    print("ready: rounds that give their models a browser can run" if ok else why)
+    if ok and a.action == "install":
+        return _locked(_try_browser)(a)
+    return 0 if ok else 1
+
+
 def cmd_status(a):
     from . import queue, schedule, upload
     for name in engines.ENGINES:
@@ -606,6 +642,11 @@ def main(argv=None):
     dv.add_argument("--dry-run", action="store_true", help="only say what it would do: no downloads, nothing queued")
     dv.add_argument("--new-per-day", type=int, default=None, help="how many new models may start their test (default 2)")
     dv.set_defaults(fn=cmd_discover)
+
+    pt = sub.add_parser("playtest", help="the browser some rounds give their models, to play their own builds in")
+    pt.add_argument("action", choices=["install", "status"], nargs="?", default="status",
+                    help="install: download what's missing and try it in the sandbox; status: what's installed")
+    pt.set_defaults(fn=cmd_playtest)
 
     sc = sub.add_parser("schedule", help="install, remove or check the daily launchd schedule")
     sc.add_argument("action", choices=["install", "remove", "status"], nargs="?", default="status")
