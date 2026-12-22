@@ -15,7 +15,7 @@ from pathlib import Path
 import frontier_standins as standins
 
 TMP = standins.prepare("beside")
-from mwp import config, live, queue, rounds, run, slots, usage, worker  # noqa: E402
+from mwp import config, dashboard, live, queue, rounds, run, slots, usage, worker  # noqa: E402
 standins.patch()
 worker.beside_command = lambda job_id: [sys.executable, standins.__file__, "beside", "--job", str(job_id)]
 
@@ -123,16 +123,27 @@ check("two models on one account take turns", s["outcomes"] == {a: "done", b: "d
 a, b, c = add("claude", "SLOW 6", **TWO), add("chatgpt", "SLOW 9", **TWO), add("claude", "SLOW 1", **TWO)
 
 
+page = {}
+
+
 def ask_to_stop():
-    while len(queue.jobs(["running"])) < 2:
+    while not (len(queue.jobs(["running"])) == 2 and all((live.read(p) or {}).get("step") == "building" for p in (live.PATH, live.SECOND))):
         time.sleep(0.2)
+    page["two"] = dashboard.running_views({})
     worker.STOP_AFTER.write_text("now")
+    while len(queue.jobs(["running"])) == 2:
+        time.sleep(0.2)
+    page["one"] = dashboard.running_views({})
 
 
 threading.Thread(target=ask_to_stop, daemon=True).start()
 s, lines = work()
 check("Stop after this run lets both finish, and starts no other", s["stopped_because"] == worker.STOPPED_AS_ASKED
       and s["outcomes"] == {a: "done", b: "done"} and queue.get(c)["status"] == "queued", s)
+check("the dashboard shows both runs, each with its own figures", [(j["id"], x["job_id"], x["live"]) for j, x in page["two"]]
+      == [(a, a, True), (b, b, True)], page.get("two"))
+check("...and the one that's left in the first one's place", [(j["id"], x["job_id"]) for j, x in page["one"]] == [(b, b)],
+      page.get("one"))
 queue.cancel(c)
 
 # ---------- the second run's process dies ----------

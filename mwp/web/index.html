@@ -88,6 +88,7 @@ h1{font-size:26px;font-weight:700;letter-spacing:-0.01em}
 /* queue */
 .job{border:1px solid var(--border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:7px}
 .job.run{border:2px solid var(--accent)}
+#q-run{display:flex;flex-direction:column;gap:12px}
 .jhead{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:12.5px;color:var(--muted)}
 .jhead b{color:var(--text)}
 .jt{font-size:15px;font-weight:700}
@@ -113,6 +114,7 @@ h1{font-size:26px;font-weight:700;letter-spacing:-0.01em}
 #q-wait{list-style:none;margin:0;padding:0;height:900px;flex:0 0 auto;display:flex;flex-direction:column;gap:12px}
 .empty{font-size:13.5px;color:var(--muted);padding:12px 2px;line-height:1.5}
 .job[hidden],.he[hidden]{display:none}
+.steps[hidden],.arena[hidden]{display:none}
 .qfind{display:flex;flex-direction:column;gap:5px}
 .qfind input{width:100%;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:500 14px Inter,system-ui,sans-serif}
 .qfind input::placeholder{color:var(--muted)}
@@ -219,7 +221,7 @@ h1{font-size:26px;font-weight:700;letter-spacing:-0.01em}
 #focus-btn{position:absolute;top:4px;right:4px;width:48px;height:48px;padding:0;border:0;border-radius:12px;background:transparent;color:var(--muted);opacity:0;cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:2}
 #focus-btn:focus-visible{opacity:1;outline:2px solid var(--blue);outline-offset:-2px}
 .mw.focus{padding:16px}
-.mw.focus>header,.mw.focus>#ms,.mw.focus .col-q,.mw.focus .col-r,.mw.focus #steps,.mw.focus #folder{display:none}
+.mw.focus>header,.mw.focus>#ms,.mw.focus .col-q,.mw.focus .col-r,.mw.focus .steps,.mw.focus #folder{display:none}
 .mw.focus .col-c{flex:1 1 100%}
 .mw.focus .arena{min-height:calc(100vh - 32px)}
 /* Settings */
@@ -364,6 +366,8 @@ li.job.joboff{opacity:.62}
         </button>
         <section id="arena" class="arena" aria-labelledby="arena-h"></section>
       </div>
+      <section id="steps2" class="panel steps" aria-labelledby="steps2-h" hidden></section>
+      <section id="arena2" class="arena" aria-labelledby="arena2-h" hidden></section>
       <section id="folder" class="panel folder" aria-labelledby="mf-h"></section>
     </div>
     <div class="col-r">
@@ -514,7 +518,7 @@ let qfSig = null;
 function filterQueue() {
   const q = $("q-find").value, re = queueMatcher(q);
   const sig = q + "\u0000" + last["q-run"] + "\u0000" + last["q-wait"];
-  const running = S && S.running ? 1 : 0, waiting = S ? (S.waiting || []).length : 0;
+  const running = S ? (S.running ? 1 : 0) + (S.beside ? 1 : 0) : 0, waiting = S ? (S.waiting || []).length : 0;
   if (sig === qfSig) return;
   qfSig = sig;
   const boxes = [...$("q-run").querySelectorAll(".job"), ...$("q-wait").querySelectorAll("li.job")];
@@ -524,7 +528,7 @@ function filterQueue() {
     b.hidden = !hit;
     if (hit) shown++;
   }
-  const all = `${running ? "1 running" : "nothing running"} · ${waiting} waiting`;
+  const all = `${running ? running + " running" : "nothing running"} · ${waiting} waiting`;
   $("q-count").textContent = re ? `${shown} of ${boxes.length} match` : all;
   const none = $("q-none");
   none.hidden = !(re && !shown && boxes.length);
@@ -640,12 +644,13 @@ function runControls() {
   const w = S.worker || {};
   if (!w.running) { confirmStop = false; return `<button type="button" class="ctl go" data-act="run" data-key="run">${ICON.play}Start</button>`; }
   const what = w.kind === "starting" ? "Starting" : w.kind === "run" ? "Single run going" : "Running";
-  let h = `<span class="pill c-blue runpill"><i></i>${what}</span>`;
+  const two = !!S.beside, these = two ? "these runs" : "this run";   // a round can let two frontier models build at once
+  let h = `<span class="pill c-blue runpill"><i></i>${what}${two ? " · 2 at once" : ""}</span>`;
   h += w.stop_after
-    ? `<button type="button" class="ctl" data-act="stop-after" data-v="off" data-key="sa" aria-pressed="true">${ICON.pause}Stopping after this run · Undo</button>`
-    : `<button type="button" class="ctl" data-act="stop-after" data-v="on" data-key="sa" aria-pressed="false">${ICON.pause}Stop after this run</button>`;
+    ? `<button type="button" class="ctl" data-act="stop-after" data-v="off" data-key="sa" aria-pressed="true">${ICON.pause}Stopping after ${these} · Undo</button>`
+    : `<button type="button" class="ctl" data-act="stop-after" data-v="on" data-key="sa" aria-pressed="false">${ICON.pause}Stop after ${these}</button>`;
   h += confirmStop
-    ? `<span class="stopask" role="group" aria-label="Emergency stop">Stop now? This run is thrown away and its job goes to History, where Retry puts it first in line.
+    ? `<span class="stopask" role="group" aria-label="Emergency stop">Stop now? ${two ? "Both runs are thrown away and their jobs go to History, where Retry puts one first in line." : "This run is thrown away and its job goes to History, where Retry puts it first in line."}
         <button type="button" class="ctl danger solid" data-act="estop-yes" data-key="esy">${ICON.stop}Stop now</button>
         <button type="button" class="ctl" data-act="estop-no" data-key="esn">Cancel</button></span>`
     : `<button type="button" class="ctl danger" data-act="estop-ask" data-key="es">${ICON.stop}Emergency stop</button>`;
@@ -684,8 +689,8 @@ function milestones() {
       <span style="font-size:12.5px;${m.state === "done" ? "color:var(--green)" : m.state === "next" ? "color:var(--blue);font-weight:600" : "color:var(--muted)"}">${esc(m.note)}</span></li>`).join("")}</ol>`;
 }
 
-function runningCard() {
-  const j = S.running, a = S.arena;
+// j and a: the run in progress and its Arena, or the second run's (S.beside).
+function runningCard(j = S.running, a = S.arena) {
   if (!j) return "";
   const started = a && a.job_id === j.id && a.started_at ? " · started " + hhmm(a.started_at) : "";
   return `<div class="job run" aria-label="Running now: job #${j.id}">
@@ -729,9 +734,8 @@ function waitingList() {
 }
 
 const STEP_LABEL = {loaded: "Model loaded", sandbox: "Sandbox", building: "Building", checks: "Checks", upload: "Upload", listed: "Listed", wipe: "Wipe"};
-function steps() {
-  const a = S.arena;
-  if (!a) return `<div class="ph"><h2 id="steps-h">Steps</h2><span class="aside">no job running</span></div>`;
+function steps(a = S.arena, h = "steps-h") {
+  if (!a) return `<div class="ph"><h2 id="${h}">Steps</h2><span class="aside">no job running</span></div>`;
   // Setup counts as part of loading the model (7 steps); older live records still list it, so it's folded in here too.
   const list = (a.steps || Object.keys(STEP_LABEL)).filter((s) => s !== "setup");
   const ended = a.step === "done";
@@ -755,16 +759,16 @@ function steps() {
     if (cls === "d") doneCount++;
     return `<li class="${cls}"><span class="b"></span><span class="l">${esc(label)}</span></li>`;
   }).join("");
-  return `<div class="ph"><h2 id="steps-h">Job #${esc(a.job_id)} steps</h2><span class="aside">${doneCount} of ${list.length} done</span></div>
+  return `<div class="ph"><h2 id="${h}">Job #${esc(a.job_id)} steps</h2><span class="aside">${doneCount} of ${list.length} done</span></div>
     <ol aria-label="Job #${esc(a.job_id)} steps">${items}</ol>`;
 }
 
-function arena() {
-  const a = S.arena, m = S.machine || {}, e = S.engines || {};
+function arena(a = S.arena, hid = "arena-h") {
+  const m = S.machine || {}, e = S.engines || {};
   if (!a) {
     const n = (S.waiting || [])[0];
     const why = n && n.status === "waiting" && n.detail ? n.detail : "";   // e.g. the Mac isn't quiet, or a plan's floor
-    return `<div class="idle"><h2 id="arena-h" class="mtitle">Nothing running</h2>
+    return `<div class="idle"><h2 id="${hid}" class="mtitle">Nothing running</h2>
       <span class="round">${n ? esc("Next: " + titleOf(n.model, n.effort, n.context_label) + " · " + n.round_title) : "The queue is empty"}</span>
       ${n && n.intelligence_wrapper ? `<div>${wrapperTag(n)}</div>` : ""}
       ${why ? `<span class="small">Waiting: ${esc(why)}</span>` : ""}</div>`;
@@ -800,8 +804,9 @@ function arena() {
   const speedMain = ended ? (sp.lowest != null ? sp.lowest + " tok/s" : "–") : (sp.now != null ? sp.now + " tok/s" : "–");
   const memMain = ended ? gb(pk.memory_gb || mem.total_gb) : gb(mem.total_gb);
   const gpuMain = ended ? `${pk.gpu_pct ?? "–"}% · ${pk.cpu_pct ?? "–"}%` : `${a.gpu_pct ?? "–"}% · ${a.cpu_pct ?? "–"}%`;
+  const ag = a.agents, lim = a.limit_minutes;   // a team round: the lead and its helpers; a round's own time limit
   return `<div class="atop">
-      <div class="atitle"><h2 id="arena-h" class="mtitle">${esc(titleOf(a.model, a.effort_label, a.context_label))}</h2>
+      <div class="atitle"><h2 id="${hid}" class="mtitle">${esc(titleOf(a.model, a.effort_label, a.context_label))}</h2>
         <span class="round">${esc(a.round_title || "")}</span>${wrapperTag(a, a)}${banner}</div>
       <div class="pyr" aria-label="Built on"><span>Built on</span>
         <ol aria-label="Layers, top to bottom">
@@ -814,7 +819,8 @@ function arena() {
     </div>
     <div class="prompt"><h3>Prompt</h3><p style="font-size:${size}px">${esc(task)}</p></div>
     <div class="tiles">
-      <div class="tile"><span class="k">Elapsed</span><span class="v num">${dur(elapsed)}</span><span class="s num">started ${hhmm(t0)}</span></div>
+      <div class="tile"><span class="k">Elapsed</span><span class="v num">${dur(elapsed)}</span><span class="s num">started ${hhmm(t0)}</span>${lim && !ended ? `<span class="s num">stops at ${hhmm((a.building_started || t0) + lim * 60)}</span>` : ""}</div>
+      ${ag ? `<div class="tile"><span class="k">Agents</span><span class="v num">${1 + (ag.started || 0)}</span><span class="s num">a lead and ${ag.started || 0} helper${ag.started === 1 ? "" : "s"}</span>${ended ? "" : `<span class="s num">${ag.working || 0} helping now · up to ${ag.allowed}</span>`}</div>` : ""}
       <div class="tile"><span class="k">Tokens</span><span class="v num">${num(tok.total)}</span>${hostedRun && !ended && tok.total == null
         ? `<span class="s">${eng.name === "claude" ? "Claude Code" : eng.name === "chatgpt" ? "Codex" : "The CLI"} reports them when the run ends</span>`
         : `<span class="s num">${num(tok.output)} written (out)</span><span class="s num">${num(tok.input)} read (in)</span>`}</div>
@@ -979,7 +985,7 @@ function historyList() {
     const facts = [x.model, ENGINE[x.engine] || x.engine, x.effort, x.round_title].filter(Boolean).join(" · ");
     const head = x.title ? `<span class="t">${esc(x.title)}</span><span class="m">${esc(facts)}</span>`
       : `<span class="t">${esc(titleOf(x.model, x.effort, x.context_label))}</span><span class="m">${esc([ENGINE[x.engine] || x.engine, x.round_title].filter(Boolean).join(" · "))}</span>`;
-    const figures = x.tokens ? `<span class="m num">${num(x.tokens)} tokens · ${x.cost_usd == null ? "not priced" : usd(x.cost_usd)}</span>` : "";
+    const figures = x.tokens ? `<span class="m num">${num(x.tokens)} tokens · ${x.cost_usd == null ? "not priced" : usd(x.cost_usd)}${x.agents ? ` · ${x.agents} agent${x.agents === 1 ? "" : "s"}` : ""}</span>` : "";
     return `<article class="he${bad ? " bad" : ""}">
       <div class="jhead"><span class="num mono">${esc(x.when)}${x.job_id ? " · Job #" + x.job_id : ""}</span><span class="chip ${chip}">${esc(x.chip)}</span></div>
       ${head}${wrapperTag(x)}${figures}
@@ -1025,11 +1031,15 @@ function render() {
   if (!S) { put("hdr", `<div><h1>Snoaper Model Wars Pipeline</h1><p class="hsub">${online ? "Loading…" : "Can't reach the pipeline. Is mw dashboard running?"}</p></div>`); return; }
   put("hdr", header());
   put("ms", milestones());
-  put("q-run", runningCard());
+  const b = S.beside;
+  put("q-run", runningCard() + (b ? runningCard(b.running, b.arena) : ""));
   put("q-wait", waitingList());
   filterQueue();
   put("steps", steps());
   put("arena", arena());
+  $("steps2").hidden = $("arena2").hidden = !(b && b.arena);
+  put("steps2", b && b.arena ? steps(b.arena, "steps2-h") : "");
+  put("arena2", b && b.arena ? arena(b.arena, "arena2-h") : "");
   put("folder", folder());
   put("hist-list", historyList());
   filterHistory();
@@ -1067,8 +1077,8 @@ let MODF = "all";
 // Sort by: release date (newest first by default), size, effort or name. A model with no value for the sort goes last.
 const MOD_SORTS = {newest: "Release date, newest first", oldest: "Release date, oldest first", big: "Size, largest first",
   small: "Size, smallest first", effort_hi: "Effort, highest first", effort_lo: "Effort, lowest first", name: "Name, A to Z"};
-const EFFORT_NAMES = {none: "No reasoning", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high"};
-const EFFORT_RANK = {none: 0, minimal: 1, low: 2, medium: 3, high: 4, xhigh: 5};
+const EFFORT_NAMES = {none: "No reasoning", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max"};
+const EFFORT_RANK = {none: 0, minimal: 1, low: 2, medium: 3, high: 4, xhigh: 5, max: 6};
 let MODSORT = "newest";
 try { const v = localStorage.getItem("mw-msort"); if (v && v in MOD_SORTS) MODSORT = v; } catch (e) {}
 function sortModels(rows, how) {
@@ -1714,7 +1724,7 @@ document.addEventListener("click", async (ev) => {
     if (act === "retry") { await post(`/api/jobs/${b.dataset.id}/retry`, {}); toast(`Job #${b.dataset.id} is back in the queue, first in line`); }
     if (act === "run") { await post("/api/worker/start", {}); toast("Started: the pipeline is working through the queue"); }
     if (act === "stop-after") { const on = b.dataset.v === "on"; await post("/api/worker/stop-after", {on}); toast(on ? "It will stop once this run has finished" : "It will carry on after this run"); }
-    if (act === "estop-yes") { toast("Stopping now…"); const r = await post("/api/worker/emergency-stop", {}); confirmStop = false; toast((r.jobs_stopped || []).length ? `Stopped. Job #${r.jobs_stopped[0]} is in History: Retry puts it first in line` : "Stopped"); }
+    if (act === "estop-yes") { toast("Stopping now…"); const r = await post("/api/worker/emergency-stop", {}), s = r.jobs_stopped || []; confirmStop = false; toast(s.length > 1 ? `Stopped. Jobs ${s.map((j) => "#" + j).join(" and ")} are in History: Retry puts one first in line` : s.length ? `Stopped. Job #${s[0]} is in History: Retry puts it first in line` : "Stopped"); }
     if (act === "del-yes") { await post("/api/models/delete", {engine: b.dataset.engine, id: b.dataset.id}); confirmDel = null; toast("Deleted " + b.dataset.id); }
   } catch (e) {
     toast(e.message);

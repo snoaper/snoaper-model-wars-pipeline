@@ -40,7 +40,7 @@ def folder_limit_gb():
     return float(os.environ.get("MWP_MODEL_FOLDER_LIMIT_GB") or config.settings()["model_folder_limit_gb"])
 EXO_MODELS = Path.home() / ".exo" / "models"
 EFFORTS = {"none": "No reasoning", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High",
-           "xhigh": "Extra high"}
+           "xhigh": "Extra high", "max": "Max"}
 EFFORT_ORDER = {e: i for i, e in enumerate(EFFORTS)}
 CONTEXTS = [32768, 65536, 131072, 262144]
 
@@ -812,6 +812,7 @@ def history(titles, ledger):
             "can_retry": j["status"] in ("failed", "held", "blocked", "stopped") and not settled,
             "tokens": (f.get("tokens") or {}).get("total"), "cost_usd": f.get("cost_usd"),
             "figures": six(run_id, f) if run_id else None,
+            "agents": f.get("agents"),
         })
     # Void runs (other work on the Mac disturbed them) whose job went back in the queue to be redone: one row each.
     for run_id, l in runs.items():
@@ -1077,10 +1078,31 @@ def model_folder(titles, ledger):
 
 # ---------- the run in progress ----------
 
+def running_views(titles):
+    """[(the running job, its Arena)], and the same for a second frontier run beside it (worker.Beside) when there is
+    one. While only the second one is left, it takes the first one's place on the page."""
+    lives = [live.read() or {}, live.read(live.SECOND) or {}]
+    jobs = sorted(queue.jobs(("running",), limit=2), key=lambda j: j["id"])
+
+    def record_of(j):
+        """0 or 1: the live record this job's run is writing (the newer one, if both name it), or None before it has."""
+        mine = [(lv.get("started_at") or 0, i) for i, lv in enumerate(lives)
+                if lv.get("job_id") == j["id"] and lv.get("step") != "done"]
+        return max(mine)[1] if mine else None
+    at = {j["id"]: record_of(j) for j in jobs}
+    jobs.sort(key=lambda j: 0 if at[j["id"]] is None else at[j["id"]])
+    if not jobs:
+        return [_arena(None, lives[0], titles)]
+    return [_arena(j, lives[at[j["id"]] or 0], titles) for j in jobs]
+
+
 def running_view(titles):
-    run = queue.jobs(("running",), limit=1)
-    lv = live.read() or {}
-    job = job_view(run[0], titles) if run else None
+    return running_views(titles)[0]
+
+
+def _arena(run, lv, titles):
+    """(the running job as the page shows it, its Arena), from the job's row and its live record."""
+    job = job_view(run, titles) if run else None
     if job and lv.get("job_id") not in (None, job["id"]):
         lv = {}
     if not job and (lv.get("step") == "done" or lv.get("outcome") == "stopped"):
@@ -1093,7 +1115,8 @@ def running_view(titles):
                                         "started_at", "building_started", "tokens", "speed", "cost_usd", "memory",
                                         "gpu_pct", "cpu_pct", "peaks", "last_activity", "streaming", "outcome", "reached",
                                         "outcome_detail", "ended_at", "status", "elapsed_seconds", "sandbox_checks",
-                                        "updated_at", "price_source", "intelligence_wrapper", "wrapper_stage")}
+                                        "updated_at", "price_source", "intelligence_wrapper", "wrapper_stage",
+                                        "agents", "limit_minutes")}
         arena["priced"] = None if "cost_usd" not in lv else lv["cost_usd"] is not None
         if lv.get("step") == "done" and lv.get("cost_usd") is None:   # a price found after the run fills the gap
             later = priced_later(read_ledger()).get(lv.get("run_id"))
@@ -1123,12 +1146,15 @@ def state():
 
     titles = part("prompts", prompt_titles, {})
     ledger = part("ledger", read_ledger, [])
-    job, arena = part("running", lambda: running_view(titles), (None, None))
+    views = part("running", lambda: running_views(titles), [(None, None)])
+    job, arena = views[0]
     now = time.time()
     out = {
         "now": now, "machine": part("machine", machine, {}), "engines": part("engines", engines_info, {}),
         "upload": part("upload", upload_info, {}), "schedule": part("schedule", schedule_info, {}),
-        "milestones": MILESTONES, "running": job, "arena": arena, "waiting": part("waiting", lambda: waiting_jobs(titles), []),
+        "milestones": MILESTONES, "running": job, "arena": arena,
+        "beside": {"running": views[1][0], "arena": views[1][1]} if len(views) > 1 else None,
+        "waiting": part("waiting", lambda: waiting_jobs(titles), []),
         "history": part("history", lambda: history(titles, ledger), []), "lifetime": part("lifetime", lambda: lifetime(ledger), {}),
         "folder": part("folder", lambda: model_folder(titles, ledger), lambda e: {"error": e}),
         "discovery": part("discovery", discovery_view, lambda e: {"error": e}),
