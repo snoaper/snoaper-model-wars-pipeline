@@ -50,7 +50,7 @@ export function pass(ms) {
 
 function timers(owner) {
   return {
-    setTimeout: function (fn, ms) { return later(owner, ms || 0, fn); },
+    setTimeout: function (fn, ms) { return later(owner, Math.max(1, Math.trunc(ms || 0)), fn); },     // as browsers do
     setInterval: function (fn, ms) {
       const handle = { task: null };
       const again = function () { handle.task = later(owner, ms, function () { again(); fn(); }); };
