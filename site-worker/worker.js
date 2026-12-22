@@ -4,6 +4,9 @@
 // - snoaper.uk/model-wars/catalog.json    the site's catalog, with published pipeline runs added to their rounds
 // - model-wars-runs.snoaper.workers.dev   each run's build, on its own site so it can't touch snoaper.uk's logins
 //
+// People can play a build together: an address beside it that ends in /_rooms/<code> is a room, a Durable Object whose
+// class is in room.js. Without the ROOMS binding there are no rooms, and the rest works as it always has.
+//
 // On your own site, set SITE_ORIGIN (and the rest of wrangler.toml) to your own domain and Cloudflare account.
 //
 // Standalone (STANDALONE = "1", what the pipeline's Settings steps set up): no website of your own is needed. The
@@ -524,6 +527,8 @@ async function getObject(env, key, type) {
 // ---------- the builds, on workers.dev ----------
 
 async function play(request, env, url) {
+  const room = ROOM_ADDRESS.exec(url.pathname);
+  if (room && validRunId(room[1])) return enterRoom(request, env, url, room[1], room[2]);
   if (request.method !== "GET" && request.method !== "HEAD") throw new HttpError(405, "method not allowed");
   const raw = url.pathname.split("/").slice(1);
   if (!raw[0]) {
@@ -550,6 +555,35 @@ async function play(request, env, url) {
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
   } });
+}
+
+// ---------- rooms, where people play a build together ----------
+
+// /<run id>/<any folders>/_rooms/<code>. starters/rooms.js connects beside the page it's on, wherever in the build that
+// is, and the room belongs to the run. The code's pattern is rooms-core.js's, copied because this file stands alone.
+const ROOM_ADDRESS = /^\/([^/]+)\/(?:.*\/)?_rooms\/([a-z0-9][a-z0-9-]{0,31})$/;
+
+async function enterRoom(request, env, url, run, code) {
+  if (request.method !== "GET" || String(request.headers.get("upgrade")).toLowerCase() !== "websocket") {
+    return words(426, "This is a room for playing together. Open the game: it connects here with a WebSocket.");
+  }
+  // A browser says which site a WebSocket is opened from. Only builds on this address may use the rooms, so nobody
+  // else's site can. A build in a sandboxed frame says "null", and a program that isn't a browser may say nothing.
+  const origin = request.headers.get("origin");
+  if (origin && origin !== "null" && origin !== url.origin) {
+    return words(403, "Rooms are only for the games on this address.");
+  }
+  if (!env.ROOMS) return words(503, "This Worker was deployed without rooms, so the game is played alone.");
+  const row = await env.DB.prepare("SELECT run_id FROM runs WHERE run_id = ?1").bind(run).first();
+  if (!row) return words(404, "Not found");
+  return env.ROOMS.get(env.ROOMS.idFromName(run + ":" + code)).fetch(request);
+}
+
+function words(status, text) {
+  return new Response(text + "\n", {
+    status: status,
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+  });
 }
 
 // ---------- small helpers ----------

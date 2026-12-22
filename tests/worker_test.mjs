@@ -11,7 +11,7 @@ if (typeof URL === "undefined") {
     this.href = this.origin + this.pathname + this.search + this.hash;
   };
 }
-import { merge, validateCatalog, cleanResult, resultLink, validId, segments, validRunId, validBuildPath,
+import worker, { merge, validateCatalog, cleanResult, resultLink, validId, segments, validRunId, validBuildPath,
          normalisePrompt, taskOf, BOUNDARY_START, contentType, hex, roundsOnly, listingOf, readChecks } from "../site-worker/worker.js";
 
 let passed = 0, failed = 0;
@@ -88,9 +88,10 @@ check("a card can be added to a standalone round", () => {
 });
 const src = read("site-worker/worker.js");
 check("the results page builds its cards without innerHTML", () => src.indexOf("innerHTML") < 0);
-check("the entry file exports only the handler", () => {
+check("the entry file exports the handler and the rooms' class, and nothing else", () => {
   const entry = read("site-worker/index.js");
-  return /export default worker;/.test(entry) && (entry.match(/export /g) || []).length === 1;
+  return /^export default worker;$/m.test(entry) && /^export \{ Room \} from "\.\/room\.js";$/m.test(entry)
+    && (entry.match(/export /g) || []).length === 2;
 });
 
 // When each result was made (added 19 December 2026), for its age on the page
@@ -120,6 +121,98 @@ check("a merged catalog with dated cards passes the site's rules", () => {
   const m = merge(fresh(), [{ round: "one-prompt-youtube-games", result: cleanResult({ ...card, completedAt: "2026-12-19" }) }]);
   return validateCatalog(m.catalog) && m.added === 1;
 });
+
+// Rooms (added 22 December 2026): which addresses reach one, with stand-ins for Cloudflare's storage and requests
+const headers = (given) => {
+  const all = {};
+  for (const k of Object.keys(given || {})) all[k.toLowerCase()] = given[k];
+  return { get: (name) => (name.toLowerCase() in all ? all[name.toLowerCase()] : null) };
+};
+globalThis.Response = function (body, init) {
+  this.body = body;
+  this.status = (init && init.status) || 200;
+  this.headers = headers(init && init.headers);
+};
+const RUN = "20261222-101500-codex-gpt-6-2-high";
+const SOCKET = { Upgrade: "websocket", Connection: "Upgrade" };
+const LIVE = "https://model-wars-runs.example.workers.dev", OWN = "https://games.example.com";
+// One request to the whole Worker. What reached storage or a room is kept in asked.
+let asked;
+function ask(address, options) {
+  const o = Object.assign({ method: "GET", headers: SOCKET, env: {} }, options);
+  asked = { rooms: [], runs: [], files: [] };
+  const env = Object.assign({
+    DB: { prepare: (sql) => ({ bind: (run) => ({ first: async () => {
+      asked.runs.push(run);
+      return /FROM runs WHERE run_id = \?1/.test(sql) && run === RUN ? { run_id: run } : null;
+    } }) }) },
+    BUCKET: { get: async (key) => { asked.files.push(key); return key === "runs/" + RUN + "/build/index.html" ? { body: "<h1>", httpEtag: "e" } : null; } },
+    ROOMS: { idFromName: (name) => ({ name: name }), get: (id) => ({ fetch: async (request) => {
+      asked.rooms.push(id.name);
+      asked.request = request;
+      return { status: 101 };
+    } }) },
+  }, o.env);
+  const request = { url: address, method: o.method, headers: headers(o.headers) };
+  let got = null;
+  worker.fetch(request, env, { passThroughOnException() {} }).then((r) => { got = r; }, (e) => { got = e; });
+  drainMicrotasks();
+  asked.same = asked.request === request;
+  return got;
+}
+const room = (address, options) => { const r = ask(address, options); return r.status + " " + (asked.rooms.join() || "-"); };
+const equal = (got, want) => { if (got !== want) throw new Error("got " + got + ", expected " + want); return true; };
+const ALONE = { STANDALONE: "1" };
+
+check("a room is beside the build's page, and belongs to the run whatever folder that's in", () =>
+  equal(room(LIVE + "/" + RUN + "/_rooms/open?name=Ada&max=4&v=1"), "101 " + RUN + ":open") && asked.same
+  && equal(room(LIVE + "/" + RUN + "/dist/web/_rooms/ada-1"), "101 " + RUN + ":ada-1")
+  && equal(room(LIVE + "/" + RUN + "/_rooms/x/_rooms/y"), "101 " + RUN + ":y"));
+check("...on your own results site too", () =>
+  equal(room(OWN + "/" + RUN + "/_rooms/open", { env: ALONE }), "101 " + RUN + ":open"));
+check("a room is only for a run that exists", () =>
+  equal(room(LIVE + "/20261222-000000-nobody/_rooms/open"), "404 -") && equal(asked.runs.join(), "20261222-000000-nobody")
+  && equal(room(LIVE + "/a..b/_rooms/open"), "404 -") && equal(room(LIVE + "/_rooms/open"), "404 -")
+  && equal(room(OWN + "/model-wars/_rooms/open", { env: ALONE }), "404 -"));
+check("anything but a WebSocket is told what the address is for", () => {
+  for (const o of [{ headers: {} }, { headers: { Upgrade: "h2c" } }, { method: "POST" }, { method: "HEAD", headers: {} }]) {
+    equal(room(LIVE + "/" + RUN + "/_rooms/open", o), "426 -");
+  }
+  return /^text\/plain/.test(ask(LIVE + "/" + RUN + "/_rooms/open", { headers: {} }).headers.get("content-type"))
+    && equal(room(LIVE + "/" + RUN + "/_rooms/open", { headers: { UPGRADE: "WebSocket" } }), "101 " + RUN + ":open");
+});
+check("another site's pages can't use the rooms", () => {
+  const from = (origin) => room(LIVE + "/" + RUN + "/_rooms/open", { headers: { ...SOCKET, Origin: origin } });
+  for (const o of ["https://evil.example", "http://model-wars-runs.example.workers.dev", LIVE + ".evil.example", LIVE + ":8443", "https://snoaper.uk", "file://"]) {
+    equal(from(o) + " " + asked.runs.length, "403 - 0");
+  }
+  return equal(from(LIVE), "101 " + RUN + ":open") && equal(from("null"), "101 " + RUN + ":open");
+});
+check("a Worker deployed without rooms says so in words, and still serves builds", () => {
+  const r = ask(LIVE + "/" + RUN + "/_rooms/open", { env: { ROOMS: undefined } });
+  equal(r.status + " " + r.headers.get("content-type") + " " + asked.runs.length, "503 text/plain; charset=utf-8 0");
+  return equal(typeof r.body === "string" && r.body.indexOf("without rooms") > 0, true)
+    && equal(ask(LIVE + "/" + RUN + "/", { headers: {}, env: { ROOMS: undefined } }).body, "<h1>");
+});
+check("an address that isn't quite a room's is looked up as a file of the build, as before", () => {
+  for (const p of ["/_rooms/Open", "/_rooms/a.b", "/_rooms/-a", "/_rooms/" + "a".repeat(33), "/_rooms/a%20b", "/_rooms/open/", "/_rooms/", "/_rooms/a/b", "/x_rooms/a", "/rooms/a"]) {
+    equal(room(LIVE + "/" + RUN + p) + " " + (asked.files.length === 1), "404 - true");
+  }
+  return equal(ask(LIVE + "/" + RUN + "/_rooms/a.b", { method: "POST" }).status, 405)
+    && equal(ask(LIVE + "/" + RUN + "/", { method: "POST" }).status, 405)
+    && equal(ask(LIVE + "/" + RUN + "/").body, "<h1>") && equal(ask(LIVE + "/%E0%A4%A/_rooms/open").status, 400);
+});
+check("the main site's own addresses never reach a room", () => {
+  globalThis.fetch = async (request) => ({ status: 200, passed: request.url });
+  const at = "https://snoaper.uk/" + RUN + "/_rooms/open";
+  return equal(ask(at).passed, at) && equal(asked.rooms.length + asked.runs.length, 0);
+});
+check("the code's pattern is the one the rooms use", () => {
+  const code = /export const CODE = \/\^(.*)\$\/;/.exec(read("site-worker/rooms-core.js"))[1];
+  return src.indexOf("_rooms\\/(" + code + ")$/;") > 0;
+});
+check("the Worker's one file still stands alone, so it can be deployed through the API", () =>
+  !/^\s*import /m.test(src) && src.indexOf("cloudflare:workers") < 0 && src.indexOf("`") < 0);
 
 print("\n" + passed + " passed, " + failed + " failed");
 if (failed) throw new Error("tests failed");
