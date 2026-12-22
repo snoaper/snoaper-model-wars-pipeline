@@ -14,6 +14,8 @@ import time
 from . import config
 
 PATH = config.DATA / "live.json"
+SECOND = config.DATA / "live-2.json"   # the run beside it, when a round allows two frontier models at once (slots.py)
+MINE = PATH if config.SLOT == 1 else SECOND
 # Setup (the run folder, a clean engine) takes about a second and counts as part of loading the model (decided
 # 19 December), so the strip has 7 steps. The wipe is last: a run is listed, then deleted (decided 21 December).
 # A step a run doesn't take (a run that isn't sent) is in "marks": {step: [class, label]}.
@@ -27,10 +29,10 @@ _sampler = None
 
 def _write():
     try:
-        PATH.parent.mkdir(parents=True, exist_ok=True)
-        tmp = PATH.with_suffix(".tmp")
+        MINE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = MINE.with_suffix(".tmp")
         tmp.write_text(json.dumps(_state, default=str))
-        os.replace(tmp, PATH)
+        os.replace(tmp, MINE)
     except Exception:
         pass
 
@@ -109,24 +111,25 @@ def keep_figures(s, source="live record"):
 
 
 def mark_ended(outcome, detail=None):
-    """End the live record from another process, when the run's own process is gone (the dashboard's emergency
-    stop). Does nothing if the record has already ended."""
-    try:
-        s = read()
-        if not s or s.get("step") == "done":
-            return
-        s.update(step="done", reached=s.get("step"), outcome=outcome, outcome_detail=detail, ended_at=time.time(),
-                 updated_at=time.time())
-        tmp = PATH.with_suffix(".tmp")
-        tmp.write_text(json.dumps(s, default=str))
-        os.replace(tmp, PATH)
-    except Exception:
-        pass
+    """End the live records from another process, when the runs' own processes are gone (the dashboard's emergency
+    stop). Does nothing for a record that has already ended."""
+    for path in (PATH, SECOND):
+        try:
+            s = read(path)
+            if not s or s.get("step") == "done":
+                continue
+            s.update(step="done", reached=s.get("step"), outcome=outcome, outcome_detail=detail, ended_at=time.time(),
+                     updated_at=time.time())
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(s, default=str))
+            os.replace(tmp, path)
+        except Exception:
+            pass
 
 
-def read():
+def read(path=None):
     try:
-        return json.loads(PATH.read_text())
+        return json.loads((path or PATH).read_text())
     except Exception:
         return None
 
@@ -198,6 +201,8 @@ class _Sampler(threading.Thread):
                   "speed": {"now": lv["speed_now"], "lowest": lv["speed_lowest"], "highest": lv["speed_highest"]},
                   "streaming": lv["streaming"], "requests": lv["requests"],
                   "last_activity": self.proxy.last_activity}
+        if lv.get("agents"):   # a team round: how many helpers it has started, and how many are working now
+            fields["agents"] = dict(_state.get("agents") or {}, **lv["agents"])
         if n % 5 == 0 and self.cost_fn:
             try:
                 fields["cost_usd"] = self.cost_fn({"input_tokens": lv["input"], "cached_input_tokens": lv["cached_input"],

@@ -9,7 +9,8 @@ import time
 import uuid
 from pathlib import Path
 
-from . import blender, claude_code, codex, config, followup, intelligence, listing, live, package, pricing, quiet, sandbox, telemetry
+from . import (blender, claude_code, codex, config, followup, intelligence, listing, live, package, pricing, quiet, rounds,
+               sandbox, slots, team, telemetry)
 from .egress import EgressGate
 from .engines import EngineError, route
 from .package import scan_for_sign_ins
@@ -129,15 +130,24 @@ DELIVERY = ("Deliver the finished work so it can be put online as it is: a self-
             "it linked by relative paths. No build step, no external requests, no paid services.")
 
 
-def pick_run_account(engine, model_id, log=print):
+def pick_run_account(engine, model_id, log=print, busy=()):
     """The account a frontier run uses: of a plan's signed-in accounts that aren't under their floor or held, the one
     whose usage resets soonest (usage.pick_account). If none is free (the worker checks before a job starts, so only
-    when that changed since), the first signed-in one, so the run meets the limit and is held as before."""
+    when that changed since), the first signed-in one, so the run meets the limit and is held as before. busy: the
+    accounts a run beside this one is using (slots.py); two runs never share one, so this run waits instead."""
     from . import frontier, usage
+    taken = "the run beside this one is using this plan's account; it runs when that's free"
     if len(frontier.accounts(engine)) == 1:
+        if engine in busy:
+            raise RunBlocked(taken, transient=True)
         return engine   # one account: nothing to choose
-    pick = usage.pick_account(engine, model_id)
-    acct = pick["account"] or next((a["id"] for a in frontier.accounts(engine) if frontier.has_sign_in(a["id"])), engine)
+    pick = usage.pick_account(engine, model_id, **({"busy": busy} if busy else {}))
+    acct = pick["account"] or next((a["id"] for a in frontier.accounts(engine)
+                                    if frontier.has_sign_in(a["id"]) and a["id"] not in busy), None)
+    if acct is None:
+        if busy:
+            raise RunBlocked(taken, transient=True)
+        acct = engine
     if len(frontier.accounts(engine)) > 1:
         log(f"account: {pick.get('label') or acct} ({pick['why']})")
     return acct
@@ -180,9 +190,9 @@ def apply_disturbance(record, status, detail, disturbance, prompt_kind):
     return status, detail
 
 
-def run_limit_min(timeout_min):
-    """The run's total time limit: the standard limit, or the job's own when that's shorter."""
-    return min(timeout_min, config.RUN_TIME_LIMIT_MIN) if timeout_min else config.RUN_TIME_LIMIT_MIN
+def run_limit_min(timeout_min, round_min=None):
+    """The run's total time limit: the standard limit, or the job's own or its round's (rounds.py) when that's shorter."""
+    return min(m for m in (timeout_min, round_min, config.RUN_TIME_LIMIT_MIN) if m)
 
 
 def limit_label(minutes):
@@ -191,16 +201,44 @@ def limit_label(minutes):
     return f"{minutes:g}-minute"
 
 
-def compose_prompt(task, workspace, isolation_block=True, inputs=()):
+def clock_note(minutes, now=None):
+    """A round with a time limit of its own says when the run ends: one that's stopped at its limit isn't sent, so
+    the model has to know. The time it's given is a minute early, for the setup between here and the start."""
+    end = (now or time.time()) + minutes * 60
+
+    def at(t):
+        return dt.datetime.fromtimestamp(t).strftime("%H:%M")
+    long = f"{minutes // 60:g} hour{'' if minutes == 60 else 's'}" if minutes % 60 == 0 else f"{minutes:g} minutes"
+    return (f"You have {long}: the run is stopped at {at(end - 60)} by this Mac's clock (`date` shows the time), and a run "
+            f"that is still going then doesn't count, however good it is. Keep a complete, playable build in your "
+            f"workspace from early on, and finish by {at(end - 660)}.")
+
+
+def run_notes(terms, minutes, now=None):
+    """What a round's own conditions add to the hidden instructions: the team, the browser, and when the run ends."""
+    notes = []
+    if terms["helpers"]:
+        notes.append(team.note(terms["helpers"]))
+    if terms["browser"]:
+        from . import playtest
+        notes.append(playtest.note())
+    if terms["minutes"]:
+        notes.append(clock_note(minutes, now))
+    return notes
+
+
+def compose_prompt(task, workspace, isolation_block=True, inputs=(), notes=()):
     """The text Codex is sent: the task as people see it, then the pipeline's own instructions (the isolation
-    rules, where to work and how to deliver), which every model gets word for word and nobody needs to see."""
+    rules, where to work and how to deliver), which every model gets word for word and nobody needs to see. notes:
+    what the round's own conditions add (run_notes)."""
     block = config.ISOLATION_BLOCK.read_text().strip() if isolation_block else ""
     middle = f"{block}\n\n" if block else ""
     staged = (f"The supplied starter files are already in your workspace: {', '.join(inputs)}. Build on them there.\n\n"
               if inputs else "")
     tools = blender.note(task)
     tools = f"{tools}\n\n" if tools else ""
-    return (f"{task}\n\n{middle}Your assigned workspace is: {workspace}\n\n{staged}{tools}{DELIVERY}\n\n"
+    extra = "".join(f"{n}\n\n" for n in notes)
+    return (f"{task}\n\n{middle}Your assigned workspace is: {workspace}\n\n{staged}{tools}{extra}{DELIVERY}\n\n"
             "Begin now. When finished, report the paths of all files you created.\n")
 
 
@@ -254,8 +292,10 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
     wipe_last (the worker): a run that will be sent isn't wiped here; the worker uploads and lists it, then calls
     wipe_after_upload, so the wipe is the run's last step."""
     config.ensure_dirs()
-    timeout_min = run_limit_min(timeout_min)
     prompt_meta, task = load_prompt(prompt_path)
+    terms = rounds.of(prompt_meta)   # the round's own conditions: a team, a shorter limit, a browser to play in
+    helpers = terms["helpers"]
+    timeout_min = run_limit_min(timeout_min, terms["minutes"])
     prompt_kind = prompt_meta.get("kind", "benchmark")
     listed_task = None
     if follow_up is not None or prompt_kind == "follow-up":
@@ -281,6 +321,15 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         raise RunBlocked("The intelligence wrapper needs a local model.")
     if prompt_meta["internet"]:
         raise RunBlocked("this prompt allows internet access, which the sandbox doesn't support yet")
+    if helpers and eng.NAME not in rounds.TEAM_ENGINES:
+        raise RunBlocked(rounds.NO_LOCAL_TEAMS)
+    playtest = None
+    if terms["browser"]:
+        from . import playtest
+        ok, why = playtest.ready()
+        if not ok:
+            raise RunBlocked(f"this round gives its models a browser to play their build in, and it isn't ready ({why}); "
+                             "run: ./mw playtest install")
 
     t_setup0 = time.time()
     short = re.sub(r"[^a-z0-9.]+", "-", model_id.split("/")[-1].lower()).strip("-")
@@ -305,6 +354,8 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                context_tokens=model.get("context_length"), engine={"name": eng.NAME},
                round_title=prompt_meta.get("title") or prompt_meta["id"], round=prompt_meta.get("round"),
                kind=prompt_kind, task=listing.task_of(task), device=listing.MACHINE,
+               **({"limit_minutes": timeout_min} if terms["minutes"] else {}),
+               **({"agents": {"allowed": helpers, "started": 0, "working": 0}} if helpers else {}),
                **({"intelligence_wrapper": True, "steps": [s for s in live.STEPS if s not in ("upload", "listed")]}
                   if intelligence_wrapper else {}))
 
@@ -335,10 +386,11 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
 
         account = None
         if hosted:
-            account = pick_run_account(eng.NAME, model_id, log)
+            account = slots.claim(lambda busy: pick_run_account(eng.NAME, model_id, log, busy), run_id=run_id,
+                                  job_id=(job or {}).get("id"), engine=eng.NAME, model=model_id)
             record["account"] = account   # the id only (chatgpt-2): its name in Settings stays on this Mac
         if eng.NAME == "chatgpt":
-            codex.write_home_chatgpt(run_dir, model_id, effort, account=account)
+            codex.write_home_chatgpt(run_dir, model_id, effort, account=account, helpers=helpers)
         elif not hosted:
             entry = codex.model_entry(model_id, model["name"], placement.get("context_length") or model["context_length"],
                                       efforts)
@@ -356,14 +408,18 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                 raise RunBlocked(str(e))
         else:
             staged = stage_inputs(prompt_meta, workspace, verify=intelligence_wrapper)
-        prompt_text = compose_prompt(task, os.path.realpath(workspace), isolation_block=with_block, inputs=list(staged))
+        prompt_text = compose_prompt(task, os.path.realpath(workspace), isolation_block=with_block, inputs=list(staged),
+                                     notes=run_notes(terms, timeout_min))
         (bundle / "prompt.txt").write_text(prompt_text)
         prompt_sha = package.sha256_file(bundle / "prompt.txt")
         harness_app = None
         if eng.NAME == "claude":
             from . import frontier
             harness_app = next(p for p in frontier.claude_bin().parents if p.suffix == ".app")
-        profile_path = sandbox.write_profile(run_dir, harness=[harness_app] if harness_app else ())
+        if playtest:
+            playtest.stage(run_dir)
+        profile_path = sandbox.write_profile(run_dir, harness=[harness_app] if harness_app else (),
+                                             own_ports=terms["together"] > 1, **({"browser": True} if playtest else {}))
         shutil.copy(profile_path, bundle / "sandbox.sb")
         sandbox.prepare_home(run_dir)
 
@@ -374,7 +430,8 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             # The gate: the run reaches its provider's hosts and nothing else (egress.py).
             proxy = EgressGate(config.PROXY_PORT, HOSTS[eng.NAME], bundle / "connections.jsonl").start()
             gate_host = next(h for h in HOSTS[eng.NAME] if not h.startswith("."))
-            counter = claude_code.Counter() if eng.NAME == "claude" else NoCounts(proxy)
+            counter = (claude_code.Counter(helpers=helpers) if eng.NAME == "claude"
+                       else team.CodexTeam(run_dir, proxy) if helpers else NoCounts(proxy))
         else:
             proxy = EngineProxy(eng.API, config.PROXY_PORT, model_id, bundle / "requests.jsonl",
                                 bundle / "first-request.json",
@@ -392,6 +449,11 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             setup_s = round(time.time() - t_setup0, 2)
             if not passed:
                 raise RunBlocked("the isolation self-test failed; see isolation.checks in run.json")
+            if playtest:
+                works, detail = playtest.selftest(run_dir)
+                record["browser"] = {**playtest.versions(), "selftest_passed": works, "selftest": detail}
+                if not works:
+                    raise RunBlocked(f"the play-testing browser didn't work in the run's sandbox: {detail}")
             log(f"isolation self-test passed ({len(checks)} checks). Running "
                 f"{'Claude Code' if eng.NAME == 'claude' else 'Codex'} at effort '{effort}' …")
             watch = start_watch(hosted)
@@ -400,11 +462,13 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                        None if eng.NAME == "claude"   # Claude Code gives Anthropic's price when the run ends
                        else lambda usage: pricing.cost(model.get("base_model"), model_id, usage, hosted=hosted))
             limit_s = timeout_min * 60
+            kit_env = playtest.env(run_dir) if playtest else {}
             if eng.NAME == "claude":
                 result = claude_code.run(run_dir, prompt_text, model_id, effort, config.PROXY_PORT, limit_s,
                                          bundle / "events.jsonl", run_dir / "final-message.txt",
                                          bundle / "claude-stderr.log", idle_s=config.IDLE_STOP_MIN * 60,
-                                         activity=lambda: proxy.last_activity, counter=counter, account=account)
+                                         activity=lambda: proxy.last_activity, counter=counter, account=account,
+                                         helpers=helpers, extra_env=kit_env)
             elif intelligence_wrapper:
                 result, run_dir = intelligence.build_and_review(
                     run_dir, bundle, proxy, model_id, effort, entry, limit_s, prompt_text, record["wrapper"], log,
@@ -420,7 +484,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                 result = codex.run(run_dir, prompt_text, limit_s, bundle / "events.jsonl",
                                    run_dir / "final-message.txt", bundle / "codex-stderr.log",
                                    idle_s=config.IDLE_STOP_MIN * 60, activity=lambda: proxy.last_activity,
-                                   extra_env=gate_env,
+                                   extra_env={**gate_env, **kit_env} if gate_env else None, keep_sessions=bool(helpers),
                                    stop_reason=lambda: "runaway reply" if getattr(proxy, "runaway", None) else heat_stop_reason())
         finally:
             disturbance = watch.stop() if watch else None
@@ -434,6 +498,14 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                     codex.keep_refreshed_sign_in(run_dir, account=account)
                 finally:
                     (run_dir / "codex-home" / "auth.json").unlink(missing_ok=True)
+            if hosted:
+                beside = slots.release()
+                if beside:
+                    record["beside"] = beside   # another frontier run shared the Mac with it for a while
+            if helpers or playtest:
+                left = sandbox.stop_leftovers(run_dir)   # a server or browser one of its agents left running
+                if left:
+                    record["leftovers_stopped"] = left
 
         final = run_dir / "final-message.txt"
         (bundle / "final-message.txt").write_text(final.read_text() if not final.is_symlink() and final.is_file() else "")
@@ -461,19 +533,24 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                 tokens["total"] = tokens["input"] + tokens["output"]
             else:
                 tokens["total"] = None
-            engine_sum = proxy.summary() if not hosted else hosted_summary(proxy, effort)
+            engine_sum = proxy.summary() if not hosted else hosted_summary(proxy, effort, helpers)
             # A fresh engine has nothing cached, so a run's first request must report no cached input. Anything else
             # means something carried over from an earlier run.
             first = next((r for r in getattr(proxy, "records", []) if r.get("path") == "/v1/responses" and r.get("usage")), None)
             record["isolation"]["first_request_cached_tokens"] = (
                 ((first["usage"].get("input_tokens_details") or {}).get("cached_tokens") or 0) if first else None)
-            if hosted:   # ChatGPT: OpenAI's servers did the counting; Codex's report is the only one there is
+            if helpers:   # Codex's own total is the lead's alone: count every agent's records
+                tokens, record["token_cross_check"] = team.codex_tokens(counter, usage)
+            elif hosted:   # ChatGPT: OpenAI's servers did the counting; Codex's report is the only one there is
                 record["token_cross_check"] = None
                 tokens["source"] = "Codex turn.completed usage (the model ran on OpenAI's servers)"
             else:
                 cross = {k: engine_sum[k] for k in ("input_tokens", "cached_input_tokens", "output_tokens",
                                                     "reasoning_output_tokens")}
                 tokens, record["token_cross_check"] = cross_check(tokens, cross, bool(result["turn_completed"]))
+        if helpers:
+            record["team"] = (counter.team.record(helpers, result.get("result_event"), effort) if eng.NAME == "claude"
+                              else counter.record(helpers))
 
         if result["stopped_for"] == "runaway reply":
             ra = proxy.runaway
@@ -487,7 +564,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             status, detail = "stalled", f"stopped after {config.IDLE_STOP_MIN:g} minutes with no activity"
         elif result["timed_out"]:
             status, detail = "timeout", f"stopped at its {limit_label(timeout_min)} limit"
-        elif result["turn_completed"] and result["exit_code"] == 0:
+        elif result["turn_completed"] and (result["exit_code"] == 0 or result.get("ended_waiting")):
             status, detail = "complete", None
         elif eng.NAME == "claude":
             status = "failed"
@@ -541,7 +618,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                         "verified": engine_sum["efforts_sent"] == [effort]} if not hosted else
                        {"requested": effort, "offered": efforts, "sent": engine_sum["efforts_sent"], "verified": None,
                         "verified_note": engine_sum["effort_note"]}),
-            "harness": harness_record(eng, engine_sum, result),
+            "harness": harness_record(eng, engine_sum, result, helpers),
             "engine": {**eng.record(placement, model), "routing": routing},
             "machine": telemetry.machine(),
             "timing": {"submitted_at": iso(result["t_submit"]),
@@ -566,6 +643,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                       "tool_call_errors": stderr_text.count("codex_core::tools::router: error")},
             "build": {"files": files, "file_count": len(files),
                       "total_bytes": sum(f.get("bytes", 0) for f in files), "zip": zip_info, "entry_file": entry_file},
+            **({"round_conditions": terms} if terms != rounds.of({}) else {}),
         })
         record["isolation"]["setup_note"] = "self-test ran inside this run's sandbox just before the prompt"
         if follow_up is not None:
@@ -679,9 +757,9 @@ class NoCounts:
                 "speed_lowest": None, "speed_highest": None, "streaming": False, "requests": None}
 
 
-def hosted_summary(gate, effort):
+def hosted_summary(gate, effort, helpers=0):
     return {"requests": None, "failed_requests": None, "rejected": list(gate.refused), "efforts_sent": [effort],
-            "tools_offered": ["shell", "apply_patch", "view_image"],
+            "tools_offered": ["shell", "apply_patch", "view_image"] + (team.CODEX_TOOLS if helpers else []),
             "effort_note": (f"sent to Codex as model_reasoning_effort = \"{effort}\"; OpenAI's servers don't report "
                             "back the effort they used, and the gate can't read the encrypted requests")}
 
@@ -690,13 +768,15 @@ def claude_tokens(result, counter, effort):
     """Tokens for a Claude run: Claude Code's totals when it finished; if it was stopped first, the sum of each
     reply's own usage so far."""
     ev = result.get("result_event") or {}
-    tokens = dict(claude_code.tokens_from(ev.get("usage") or {}), reasoning_output=None,
+    whole = team.claude_usage(ev) if counter.team else ev.get("usage") or {}   # a team's: every agent's, not the lead's
+    tokens = dict(claude_code.tokens_from(whole), reasoning_output=None,
                   reasoning_output_note="Claude Code doesn't report thinking tokens separately; they're in the output",
-                  source="Claude Code's result usage")
+                  source="Claude Code's own totals for every agent" if counter.team else "Claude Code's result usage")
     if ev.get("modelUsage"):
         tokens["by_model"] = ev["modelUsage"]
-    if tokens["input"] is None:
-        lv = counter.live()
+    lv = counter.live()
+    # Stopped before it reported its totals, or, for a team, stopped after a report but still going since.
+    if tokens["input"] is None or (counter.team and result["timed_out"] and lv["total"] > (tokens["total"] or 0)):
         if lv["requests"]:
             tokens.update(input=lv["input"], cached_input=lv["cached_input"], cache_write=lv["cache_write"],
                           output=lv["output"], total=lv["total"],
@@ -712,17 +792,20 @@ def claude_tokens(result, counter, effort):
     return tokens, summary
 
 
-def harness_record(eng, engine_sum, result):
+def harness_record(eng, engine_sum, result, helpers=0):
     if eng.NAME == "claude":
         from . import frontier
         init = result.get("init") or {}
         return {"name": "Claude Code", "version": frontier.cli_version("claude"),
-                "command": "claude -p --output-format stream-json (no saved session, no MCP, no settings files)",
+                "command": "claude -p --output-format stream-json (no saved session, no MCP, no settings files"
+                           + (f"; its Agent tool on, up to {helpers} helpers at once)" if helpers else ")"),
                 "tools_offered": engine_sum["tools_offered"], "model_reported": init.get("model"),
                 "sign_in": "your Claude subscription (Claude Code setup-token)",
                 "turns": (result.get("result_event") or {}).get("num_turns")}
-    out = {"name": "Codex CLI", "version": codex.version(), "command": "codex exec --ephemeral --json",
-           "tools_offered": engine_sum["tools_offered"], "features_disabled": codex.DISABLED_FEATURES}
+    out = {"name": "Codex CLI", "version": codex.version(),
+           "command": (f"codex exec --json (its agent tools on, up to {helpers} helpers at once)" if helpers
+                       else "codex exec --ephemeral --json"),
+           "tools_offered": engine_sum["tools_offered"], "features_disabled": codex.disabled_features(helpers)}
     if eng.NAME == "chatgpt":
         out["sign_in"] = "your ChatGPT subscription (Codex sign-in with ChatGPT)"
     return out
@@ -763,6 +846,7 @@ def ledger_facts(record):
             "cost_usd": (record.get("cost") or {}).get("api_equivalent_usd"),
             "price_source": (record.get("cost") or {}).get("price_source"),
             "elapsed_seconds": (record.get("timing") or {}).get("elapsed_seconds"),
+            **({"agents": 1 + (record["team"].get("helpers_started") or 0)} if record.get("team") else {}),
             **({"account": record["account"]} if record.get("account") else {})}
 
 

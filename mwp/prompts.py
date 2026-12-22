@@ -7,6 +7,9 @@ task. `wrapper: none` marks a file as a site prompt. Only reads the public catal
 A round can list starter files (its "inputs": paths or addresses on the catalog's own site), such as a starter page
 or the Three.js library. They're downloaded to prompts/site/inputs/<round>/ and put in each run's workspace before
 the model starts. The prompt file names them and keeps a hash of them, so a changed starter counts as a changed prompt.
+
+A round can also ask for its own way of being run (its "run": a team of agents, a shorter limit, a browser to play the
+build in; rounds.py). Those go into the prompt file too, so they count as part of the prompt.
 """
 import hashlib
 import json
@@ -16,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import config, listing
+from . import config, listing, rounds
 
 SITE_DIR = config.PROJECT / "prompts" / "site"
 INPUTS_DIR = SITE_DIR / "inputs"
@@ -82,6 +85,12 @@ def sync(url=None, log=print, refresh_queue=True):
             continue
         seen.add(rid)
         title = " ".join(str(rnd.get("title") or rid).split())
+        try:
+            terms = rounds.frontmatter(rnd.get("run"))
+        except ValueError as e:   # a condition this version doesn't know: never run the round without it
+            out["failed"].append(f"{rid}: {e}")
+            log(f"prompts: {rid}: {e}; its prompt is left as it was")
+            continue
         inputs = rnd.get("inputs") if isinstance(rnd.get("inputs"), list) else []
         files = []
         if inputs:
@@ -104,6 +113,7 @@ def sync(url=None, log=print, refresh_queue=True):
                 "internet: false\n"
                 f"source: {url}\n"
                 f"{extra}"
+                f"{terms}"
                 "---\n"
                 f"{prompt}\n")
         f = SITE_DIR / f"{rid}.md"

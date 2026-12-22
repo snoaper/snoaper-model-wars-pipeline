@@ -5,6 +5,8 @@ import os
 import zipfile
 from pathlib import Path
 
+from . import team
+
 
 def sha256_file(path):
     h = hashlib.sha256()
@@ -169,8 +171,10 @@ def validate(record, bundle_dir):
         problems.append("token total doesn't equal input + output")
     x = record.get("token_cross_check") or {}
     # matches is None only for a run stopped mid-turn, whose figures are the engine's own count (run.cross_check)
-    if x and (x.get("matches") is False or (x.get("matches") is None and record.get("status") == "complete")):
+    if x and not record.get("team") and (x.get("matches") is False or (x.get("matches") is None
+                                                                       and record.get("status") == "complete")):
         problems.append(f"Codex's token totals don't match the engine's: {x}")
+    problems += team.problems(record)   # a team run: every agent counted, all of them the run's own model
     if _get(record, ("effort", "verified")) is False:
         problems.append("effort sent to the engine differs from the effort requested")
     if not _get(record, ("isolation", "selftest_passed")):

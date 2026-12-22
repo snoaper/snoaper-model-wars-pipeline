@@ -473,17 +473,22 @@ def resets_next(r, model, now):
     return max(times) if times else None
 
 
-def pick_account(engine, model, now=None, read=None, signed=None):
+def pick_account(engine, model, now=None, read=None, signed=None, busy=()):
     """The account a run of this plan's model uses: of the signed-in accounts that aren't under their floor or held,
     the one whose usage resets soonest, so allowance that's about to reset is used first (decided 20 December 2026).
     An account with no reading yet comes after those with one; on a tie, the earlier account. Returns {"account",
-    "label", "why"}; with none usable, account is None and "low" says when the first of them is free again."""
+    "label", "why"}; with none usable, account is None and "low" says when the first of them is free again.
+    busy: accounts the run beside this one is using (slots.py), which aren't chosen."""
     now = time.time() if now is None else now
     read = read or reading
     signed = signed or frontier.has_sign_in
     accts = [a for a in frontier.accounts(engine) if signed(a["id"])]
     if not accts:
         return {"account": None, "label": None, "low": None, "why": "no account is signed in"}
+    if busy:
+        accts = [a for a in accts if a["id"] not in busy]
+        if not accts:
+            return {"account": None, "label": None, "low": None, "why": "the run beside this one is using it"}
     usable, waits = [], []
     for i, a in enumerate(accts):
         h = held(a["id"], now)

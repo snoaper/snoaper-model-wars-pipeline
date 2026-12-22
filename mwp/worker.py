@@ -1,4 +1,5 @@
-"""The worker: runs queued jobs one at a time, only when the machine is quiet, and uploads each checked run.
+"""The worker: runs queued jobs one at a time, only when the machine is quiet, and uploads each checked run. (A round
+can allow two frontier models to build it at once: Beside, below.)
 
 1. Takes the run lock, so only one run happens at a time (mw run and mw escapetest take it too).
 2. Cleans up after any run that was cut off: stops its leftover processes, sets its partial bundle aside under
@@ -27,7 +28,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import config, live, models, queue, quiet, upload
+from . import config, live, models, queue, quiet, rounds, sandbox, slots, upload
 from .engines import ENGINES
 from .run import RunBlocked, preflight, run_job, wipe_after_upload
 
@@ -105,11 +106,27 @@ def _kept_sandboxes():
     return kept
 
 
+def _cut_off(job, out):
+    """A running job whose run was cut off: set its partial bundle aside and queue it again, unless it's out of
+    attempts. Adds what it did to out."""
+    if job["bundle"] and Path(job["bundle"]).exists():
+        dest = config.DATA / "interrupted" / Path(job["bundle"]).name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(job["bundle"], dest)
+        out.setdefault("bundles_set_aside", []).append(str(dest))
+    again = job["attempts"] < job["max_attempts"]
+    queue.update(job["id"], event="interrupted", note=f"run {job['run_id']} was cut off",
+                 status="queued" if again else "failed",
+                 detail=f"run {job['run_id']} was cut off" + ("" if again else "; out of attempts"))
+    out.setdefault("jobs_requeued" if again else "jobs_failed", []).append(job["id"])
+
+
 def recover(log=stamp):
     """Clean up after runs that were cut off. Call only while holding the run lock (so no run is in progress)."""
     out = {"processes_stopped": [], "jobs_requeued": [], "sandboxes_deleted": [], "bundles_set_aside": []}
     # A leftover run process names a run folder (the run root plus a 12-character run id) on its command line, or
     # works inside one. Codex runs each command in its own process group, so stop every process under it too.
+    # A second run's own process (mw beside) outlives a worker that was cut off, so it's stopped here as well.
     run_path = re.compile(re.escape(str(config.RUN_ROOT)) + r"/[0-9a-f]{12}(/|\b)")
     ps = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout.splitlines()
     parents, commands = {}, {}
@@ -122,7 +139,7 @@ def recover(log=stamp):
     while p and p not in mine:   # this worker and everything above it
         mine.add(p)
         p = parents.get(p)
-    roots = {pid for pid, cmd in commands.items() if run_path.search(cmd)}
+    roots = {pid for pid, cmd in commands.items() if run_path.search(cmd) or _mw_kind(cmd) == "beside"}
     cwd = subprocess.run(["lsof", "-a", "-d", "cwd", "-F", "pn"], capture_output=True, text=True).stdout
     pid = None
     for line in cwd.splitlines():
@@ -155,16 +172,8 @@ def recover(log=stamp):
         for pid in out["processes_stopped"]:
             _signal(pid, signal.SIGKILL)
     for job in queue.jobs(["running"]):
-        if job["bundle"] and Path(job["bundle"]).exists():
-            dest = config.DATA / "interrupted" / Path(job["bundle"]).name
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(job["bundle"], dest)
-            out["bundles_set_aside"].append(str(dest))
-        again = job["attempts"] < job["max_attempts"]
-        queue.update(job["id"], event="interrupted", note=f"run {job['run_id']} was cut off",
-                     status="queued" if again else "failed",
-                     detail=f"run {job['run_id']} was cut off" + ("" if again else "; out of attempts"))
-        out.setdefault("jobs_requeued" if again else "jobs_failed", []).append(job["id"])
+        _cut_off(job, out)
+    slots.clear()
     kept = _kept_sandboxes()
     if config.RUN_ROOT.exists():
         for d in config.RUN_ROOT.iterdir():
@@ -461,6 +470,152 @@ def _after_job(job_id, log):
         log(f"discovery couldn't act on job #{job_id}: {type(e).__name__}: {e}")
 
 
+# ---------- two frontier runs at once ----------
+
+def may_share(job):
+    """Whether a job may build at the same time as another: its round allows two at once (rounds.py), and its model
+    runs on its provider's servers. A local model always has this Mac to itself."""
+    return (not queue.local(job) and job["engine"] in rounds.TEAM_ENGINES and not job["intelligence_wrapper"]
+            and rounds.of_text(job["prompt_text"])["together"] > 1)
+
+
+class Beside:
+    """A second frontier run next to the worker's own (asked for 22 December 2026: "allow 2 models to build at the same
+    time when both are online only"). It's a process of its own, `mw beside`, in slot 2 (slots.py), so each run has its
+    own gate, ports and live record. It does its whole job, upload included, and the worker waits for it before it
+    runs anything that may not share the Mac.
+
+    While the worker's own run builds, a thread looks for a second one every BESIDE_LOOK_S seconds: the first waiting
+    job that may share and whose plan has an account the first run isn't using. Between runs, the worker's loop does
+    its own looking."""
+
+    def __init__(self, may_start, log=stamp):
+        self.may_start, self.log = may_start, log
+        self.proc, self.job_id = None, None
+        self.ended = []          # [(job id, outcome)] the worker hasn't taken in yet
+        self._later = {}         # job id -> when to try it again, for one that couldn't run beside the first
+        self._lock = threading.RLock()
+
+    def running(self):
+        """The second run's job id while it goes, or None. Notes the outcome of one that has just ended."""
+        with self._lock:
+            if self.proc is None:
+                return None
+            if self.proc.poll() is None:
+                return self.job_id
+            jid, code, self.proc, self.job_id = self.job_id, self.proc.returncode, None, None
+            job = queue.get(jid)
+            if job["status"] == "running" and job["worker_pid"] not in (None, os.getpid()):
+                out = {}   # its process died in mid-run: only its own things are cleaned up, not the run beside it
+                if job["run_dir"]:
+                    sandbox.stop_leftovers(job["run_dir"])
+                    shutil.rmtree(job["run_dir"], ignore_errors=True)
+                _cut_off(job, out)
+                self.log(f"job #{jid}: the second run's process ended by itself (code {code}): {out}")
+            status = queue.get(jid)["status"]
+            outcome = "waiting" if status == "queued" else status
+            if outcome == "waiting":
+                self._later[jid] = time.time() + config.WORKER_RECHECK_S
+            self.ended.append((jid, outcome))
+            self.log(f"job #{jid}: the second run is over ({outcome})")
+            return None
+
+    def take_ended(self):
+        """[(job id, outcome)] of second runs that ended since the last call."""
+        with self._lock:
+            self.running()
+            got, self.ended = self.ended, []
+            return got
+
+    def look(self, first_id):
+        """Start a second run beside job first_id, if one is ready. Returns its job id, or None."""
+        with self._lock:
+            if self.running() or not self.may_start():
+                return None
+            switched_off = models.checker()
+            for j in queue.ready():
+                if (j["id"] == first_id or self._later.get(j["id"], 0) > time.time() or switched_off(j)
+                        or not self.can_join(j)):
+                    continue
+                try:
+                    preflight(j["model"], j["effort"], j["engine"], log=self.log, context=j["context"])
+                except RunBlocked:
+                    continue   # the worker's own turn at it says why
+                return self._start(j)
+            return None
+
+    def can_join(self, job):
+        """Whether a job may go beside the run that's building now, on an account that run isn't using."""
+        if not may_share(job):
+            return False
+        try:
+            from . import usage
+            return bool(usage.pick_account(job["engine"], job["model"], busy=slots.in_use())["account"])
+        except Exception as e:
+            self.log(f"job #{job['id']}: couldn't check for a free account ({type(e).__name__}: {e})")
+            return False
+
+    def _start(self, job):
+        self.log(f"job #{job['id']}: {job['model']} starts beside the run that's building (both on their providers' servers)")
+        self.proc = subprocess.Popen(beside_command(job["id"]), cwd=str(config.PROJECT), stdin=subprocess.DEVNULL,
+                                     env=dict(os.environ, MWP_SLOT="2"))
+        self.job_id = job["id"]
+        return self.job_id
+
+    @contextmanager
+    def while_building(self, job):
+        """While the worker's own run builds, look for a second one to go beside it."""
+        if not may_share(job):
+            yield
+            return
+        over = threading.Event()
+
+        def watch():
+            while not over.wait(config.BESIDE_LOOK_S):
+                # Only once the first run has its account: until then its claim could still go either way.
+                if any(s["job_id"] == job["id"] for s in slots.running()):
+                    try:
+                        self.look(job["id"])
+                    except Exception as e:
+                        self.log(f"couldn't start a second run: {type(e).__name__}: {e}")
+        t = threading.Thread(target=watch, daemon=True)
+        t.start()
+        try:
+            yield
+        finally:
+            over.set()
+            t.join()
+
+    def wait(self):
+        """Until the second run is over: the worker never ends, or starts work that can't share, before that."""
+        while self.running():
+            time.sleep(1)
+
+
+def beside_command(job_id):
+    return [sys.executable, "-I", str(config.PROJECT / "mw"), "beside", "--job", str(job_id)]
+
+
+def second_run(job_id, log=stamp):
+    """`mw beside --job N`: the second of two runs, started by the worker that holds the run lock (Beside)."""
+    try:
+        holder = int(LOCK.read_text().strip() or 0)
+    except (FileNotFoundError, ValueError):
+        holder = 0
+    if config.SLOT != 2 or not holder or holder != os.getppid():
+        log("mw beside is started by the worker while a frontier run builds; it does nothing by itself")
+        return 2
+    job = queue.get(job_id)
+    if not job or not may_share(job):
+        log(f"job #{job_id} may not share the Mac with another run")
+        return 2
+
+    def said(msg):
+        log(f"second run: {msg}")
+    run_one(job, dict(quiet.check(), beside=True), said)
+    return 0
+
+
 def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
     """Run the queue until it's empty, or until the machine has stayed busy (or short of memory) for wait_min minutes
     in a row. until ("HH:MM") stops it starting new jobs after that time of day."""
@@ -487,6 +642,15 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
         if uploaded or failed:
             log(f"outbox: {len(uploaded)} uploaded, {len(failed)} still waiting")
         waiting_since = None
+        beside = Beside(lambda: not STOP_AFTER.exists() and not (stop_at and dt.datetime.now() >= stop_at)
+                        and (max_jobs is None or len(summary["ran"]) + 2 <= max_jobs), log)
+
+        def take_in():
+            """Second runs that have ended count like the worker's own."""
+            for jid, outcome in beside.take_ended():
+                summary["ran"].append(jid)
+                summary["outcomes"][jid] = outcome
+                _after_job(jid, log)
 
         def waited_too_long():
             nonlocal waiting_since
@@ -495,10 +659,12 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
 
         try:
             while True:
+                take_in()
+                second = beside.running()
                 if STOP_AFTER.exists():
                     summary["stopped_because"] = STOPPED_AS_ASKED
                     break
-                if max_jobs is not None and len(summary["ran"]) >= max_jobs:
+                if max_jobs is not None and len(summary["ran"]) + bool(second) >= max_jobs:
                     summary["stopped_because"] = f"ran the maximum of {max_jobs} jobs"
                     break
                 if stop_at and dt.datetime.now() >= stop_at:
@@ -514,6 +680,11 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                 jobs = hold_local(jobs)
                 had_local = any(queue.local(j) for j in jobs)
                 jobs, rest = hold_for_rest(jobs)
+                if second:   # a second run is still building: only a job that may share the Mac with it goes now
+                    jobs = [j for j in jobs if j["id"] != second and beside.can_join(j)]   # (it may not have claimed its own yet)
+                    if not jobs:
+                        _nap(min(10, config.BESIDE_LOOK_S))
+                        continue
                 if rest and had_local and not jobs:   # only local rounds are left, and the Mac is cooling down
                     log(f"{rest}. Looking again in {config.WORKER_RECHECK_S // 60} min.")
                     _nap(config.WORKER_RECHECK_S)
@@ -529,10 +700,13 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                     summary["stopped_because"] = "the queue is empty" if not later else "only retries for later remain"
                     break
                 q = quiet.check()
-                busy_ok = skip_quiet or not config.settings().get("only_when_quiet", True)   # read each time: applies at the next check
+                shares = bool(second) and not q.get("too_hot")   # what's going on is the second run, which allows it
+                if shares:
+                    q["beside"] = True
+                busy_ok = shares or skip_quiet or not config.settings().get("only_when_quiet", True)   # read each time: applies at the next check
                 if must_wait(q, busy_ok, skip_quiet):
                     busy_ok = False   # a hot Mac holds the round even when Settings let rounds share the Mac
-                if busy_ok and not q["quiet"]:
+                if busy_ok and not q["quiet"] and not shares:
                     q["skipped"] = ("the quiet check was skipped for this run (mw worker --skip-quiet), so its timings may be skewed"
                                     if skip_quiet else "'Only run when this Mac has the GPU to itself' is off in Settings, so this run shared the Mac "
                                     "with other work and its timings may be slower than on a quiet Mac")
@@ -580,13 +754,18 @@ def work(wait_min=None, max_jobs=None, until=None, skip_quiet=False, log=stamp):
                     _nap(config.WORKER_RECHECK_S)
                     continue
                 waiting_since = None
-                outcome = run_one(pick, q, log)
+                with beside.while_building(pick):
+                    outcome = run_one(pick, q, log)
                 if outcome == "cancelled":
                     continue
                 summary["ran"].append(pick["id"])
                 summary["outcomes"][pick["id"]] = outcome
                 _after_job(pick["id"], log)
         finally:
+            if beside.running():
+                log(f"waiting for the second run (job #{beside.job_id}) to finish")
+            beside.wait()
+            take_in()
             for name, eng in ENGINES.items():
                 if name not in engines_before and eng.is_up():
                     try:
@@ -776,5 +955,6 @@ def emergency_stop(log=stamp):
                                "where Retry puts it first in line")
     log(f"emergency stop: stopped {len(found)} processes; jobs stopped and put in History: {back}")
     notify("Emergency stop: the pipeline stopped" + (f"; job #{back[0]} is in History (Retry puts it first in line)."
-                                                     if back else "."))
+                                                     if len(back) == 1 else f"; jobs {', '.join(f'#{j}' for j in back)} "
+                                                     "are in History (Retry puts one first in line)." if back else "."))
     return True, {"processes_stopped": len(found), "jobs_stopped": back}

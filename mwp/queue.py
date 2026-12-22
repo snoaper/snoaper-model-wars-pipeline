@@ -20,7 +20,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from . import config
+from . import config, rounds
 
 DB = config.DATA / "queue.db"
 READY = ("queued", "waiting")
@@ -173,6 +173,8 @@ def add(model, prompt_path, effort, engine="auto", timeout_min=config.DEFAULT_TI
                prompt_text=text, prompt_sha256=hashlib.sha256(text.encode()).hexdigest(), context=context, released=released)
     if not isinstance(intelligence_wrapper, bool):
         return None, "intelligence_wrapper must be true or false"
+    if rounds.of(meta)["helpers"] and engine not in rounds.TEAM_ENGINES:
+        return None, rounds.NO_LOCAL_TEAMS
     if intelligence_wrapper:
         from . import models
         if not wrapper_on():

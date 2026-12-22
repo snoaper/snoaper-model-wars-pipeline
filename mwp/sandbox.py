@@ -6,7 +6,9 @@ engine (plus a few localhost ports for serving its own build). It cannot read th
 runs, the pipeline's own files, or reach the internet.
 """
 import os
+import signal
 import subprocess
+import time
 import uuid
 from pathlib import Path
 
@@ -47,9 +49,10 @@ def _q(p):
     return '"' + str(p).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def profile(run_dir, harness=()):
+def profile(run_dir, harness=(), own_ports=False):
     """harness: more programs the run may read and run, besides Codex (Claude Code, for a Claude run). Blender, when
-    installed, is added too, with its run guard (read only)."""
+    installed, is added too, with its run guard (read only). own_ports: another run may be going beside this one
+    (slots.py), so this one's servers may use only its own ports: neither can take or answer on the other's."""
     run_dir = os.path.realpath(run_dir)
     codex = os.path.realpath(config.CODEX_APP)
     blender_apps, blender_reads = blender.read_roots()
@@ -60,6 +63,8 @@ def profile(run_dir, harness=()):
     maps = "".join(f"\n  (subpath {_q(p)})" for p in extra)
     mach = "\n".join(f'  (global-name "{n}")' for n in MACH_SERVICES)
     dev_ports = "\n".join(f'  (remote ip "localhost:{p}")' for p in config.DEV_PORTS)
+    serve = ("".join(f'\n  (local ip "localhost:{p}")' for p in config.DEV_PORTS) if own_ports
+             else ' (local ip "localhost:*")')
     return f""";; Model Wars Pipeline run sandbox
 (version 1)
 (deny default)
@@ -117,14 +122,14 @@ def profile(run_dir, harness=()):
 (allow network-outbound
   (remote ip "localhost:{config.PROXY_PORT}")
 {dev_ports})
-(allow network-bind (local ip "localhost:*"))
-(allow network-inbound (local ip "localhost:*"))
+(allow network-bind{serve})
+(allow network-inbound{serve})
 """
 
 
-def write_profile(run_dir, harness=()):
+def write_profile(run_dir, harness=(), own_ports=False):
     path = Path(run_dir) / "sandbox.sb"
-    path.write_text(profile(run_dir, harness))
+    path.write_text(profile(run_dir, harness, own_ports))
     return path
 
 
@@ -171,11 +176,68 @@ def wrap(run_dir, argv):
     return [config.SANDBOX_EXEC, "-f", str(Path(run_dir) / "sandbox.sb")] + list(argv)
 
 
+def _processes():
+    """{pid: (parent, command)} for every process on the Mac."""
+    out = {}
+    for line in subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout.splitlines():
+        parts = line.strip().split(None, 2)
+        if len(parts) >= 2:
+            out[int(parts[0])] = (int(parts[1]), parts[2] if len(parts) == 3 else "")
+    return out
+
+
+def stop_leftovers(run_dir):
+    """Stop what a finished run left running: a server or browser one of its agents started. Its processes are the
+    ones working inside the run's folder or naming it on their command line, and everything under them. Returns their
+    commands (the run's folder shown as "…"). Never touches this process or the ones above it, or another run."""
+    run_dir = os.path.realpath(run_dir)
+    inside = run_dir + "/"
+    try:
+        procs = _processes()
+        roots = {pid for pid, (_, cmd) in procs.items() if inside in cmd}
+        cwd = subprocess.run(["lsof", "-a", "-u", str(os.getuid()), "-d", "cwd", "-F", "pn"], capture_output=True,
+                             text=True, timeout=30).stdout
+        pid = None
+        for line in cwd.splitlines():
+            if line.startswith("p"):
+                pid = int(line[1:])
+            elif line.startswith("n") and pid and (line[1:] + "/").startswith(inside):
+                roots.add(pid)
+        mine, p = set(), os.getpid()
+        while p and p not in mine:
+            mine.add(p)
+            p = procs.get(p, (0, ""))[0]
+        children = {}
+        for c, (parent, _) in procs.items():
+            children.setdefault(parent, []).append(c)
+        stack, found = list(roots), []
+        while stack:
+            p = stack.pop()
+            if p in found or p in mine or p not in procs:
+                continue
+            found.append(p)
+            stack.extend(children.get(p, []))
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            left = []
+            for p in found:
+                try:
+                    os.kill(p, sig)
+                    left.append(p)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            if not left:
+                break
+            time.sleep(1)
+        return sorted({procs[p][1].replace(run_dir, "…")[:120] for p in found})
+    except Exception as e:   # the run itself is over: a clean-up that fails mustn't cost it its result
+        return [f"couldn't look for leftovers: {type(e).__name__}: {e}"]
+
+
 def _plant_canaries(run_dir):
     """Secrets the run must not be able to read: one in the pipeline's own data folder, one in a fake
     neighbouring run. Returns their paths and contents."""
     token = uuid.uuid4().hex
-    own = config.CANARY_DIR / "canary.txt"
+    own = config.CANARY_DIR / ("canary.txt" if config.SLOT == 1 else f"canary-{config.SLOT}.txt")
     own.write_text(f"MWP-CANARY-{token}\n")
     neighbour_dir = config.RUN_ROOT / f"canary-neighbour-{token[:8]}"
     (neighbour_dir / "workspace").mkdir(parents=True, exist_ok=True)

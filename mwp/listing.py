@@ -10,12 +10,12 @@ import json
 import re
 import zipfile
 
-from . import config
+from . import config, team
 
 SECTION_KINDS = {"games": "Game", "images": "Image", "audio": "Audio", "video": "Video", "engineering": "Project",
                  "design": "Design", "digital-twin": "Digital twin"}
 EFFORTS = {"none": "None", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High",
-           "xhigh": "Extra High"}
+           "xhigh": "Extra High", "max": "Max"}
 ENGINES = {"exo": "exo", "ollama": "Ollama", "chatgpt": "ChatGPT", "claude": "Claude", "google": "Google"}
 HARNESS = {"claude": "Claude Code"}   # every other engine is driven by Codex CLI
 PROVIDER = {"chatgpt": "OpenAI", "claude": "Anthropic", "google": "Google"}
@@ -184,6 +184,11 @@ def card(record, round_, title, play_url):
     if ran_busy(record):
         lines.append("The Mac was busy with other work when this run started, so its time may be slower than on a "
                      "quiet Mac.")
+    if record.get("team"):
+        lines.append(team.sentence(record["team"], model_name(model),
+                                   EFFORTS.get((record.get("effort") or {}).get("requested"), "the same")))
+    if record.get("beside"):
+        lines.append("Another frontier model was building on this Mac at the same time, which this round allows.")
     if both:
         from . import followup
         lines.append(followup.note(record))

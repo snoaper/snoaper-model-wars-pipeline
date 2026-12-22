@@ -154,11 +154,17 @@ EXO_UNSUPPORTED_ARCHITECTURES = {
 # Measured memory use of each model once loaded, so the memory check doesn't rely on its size on disk.
 MEMORY_PROFILE = DATA / "memory-profile.json"
 
+# Two frontier models may build a round at the same time when the round allows it (slots.py). The second run is a
+# process of its own, in slot 2, with ports of its own.
+SLOT = 2 if os.environ.get("MWP_SLOT") == "2" else 1
+# How often the worker looks for a second run to start beside the one that's building.
+BESIDE_LOOK_S = float(os.environ.get("MWP_BESIDE_LOOK_S", "20"))
+
 # The run talks to the engine only through this local proxy, which records every request.
-PROXY_PORT = int(os.environ.get("MWP_PROXY_PORT", "52416"))
+PROXY_PORT = int(os.environ.get("MWP_PROXY_PORT", "52416")) + (SLOT - 1)
 
 # Local ports a model may use to serve and test its own build inside the sandbox.
-DEV_PORTS = [3000, 4173, 5000, 5173, 8000, 8080, 8888]
+DEV_PORTS = [p + (SLOT - 1) for p in (3000, 4173, 5000, 5173, 8000, 8080, 8888)]
 
 # A run starts only if free memory covers the model plus this much working room.
 MEMORY_HEADROOM_GB = float(os.environ.get("MWP_MEMORY_HEADROOM_GB", "6"))

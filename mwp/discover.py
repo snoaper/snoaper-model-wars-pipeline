@@ -747,8 +747,9 @@ def _round_files():
 
 
 def queue_rounds(row, log=print):
-    """Queue every round for a model that passed its test. Returns the new job ids (none for a model switched off)."""
-    from . import prompts
+    """Queue every round for a model that passed its test. Returns the new job ids (none for a model switched off).
+    A round that asks to be queued by hand (rounds.py: a long one, or one only some models can run) is left out."""
+    from . import prompts, rounds
     if switches.is_off(key=row["key"], model_id=row["model_id"]):
         log(f"discovery: {row['key']} is switched off in Models, so no rounds are queued for it")
         return []
@@ -760,6 +761,8 @@ def queue_rounds(row, log=print):
     front = release_priority(row["released"], row["rank"])
     ids = []
     for rid, path in _round_files().items():
+        if rounds.of_text(path.read_text())["by_hand"]:
+            continue
         first = rid in firsts
         jid, _ = queue.add(row["model_id"], str(path), row["effort"] or "high", engine=row["engine"],
                            priority=front if first else 0, released=row["released"],

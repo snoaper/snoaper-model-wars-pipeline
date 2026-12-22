@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, sandbox
+from . import config, sandbox, team
 
 # Everything a Model Wars run doesn't need is switched off, so every model gets the same, minimal tool set:
 # a shell, file editing and image viewing. No web search, other agents, apps, plugins, browsers or memory.
@@ -19,6 +19,15 @@ DISABLED_FEATURES = [
     "memories", "external_agent_memory_import", "hooks", "daemon_auto_start", "daemon_updates",
     "skill_mcp_dependency_install", "shell_snapshot",
 ]
+
+
+def _features(helpers=0):
+    """The [features] lines: everything above off. A team round (team.py) gets Codex's own agent tools back."""
+    return "\n".join(f"{f} = false" for f in disabled_features(helpers)) + team.codex_features(helpers)
+
+
+def disabled_features(helpers=0):
+    return [f for f in DISABLED_FEATURES if not (helpers and f == "multi_agent_v2")]
 
 
 def version():
@@ -74,9 +83,10 @@ wire_api = "responses"
     return home
 
 
-def write_home_chatgpt(run_dir, model_id, effort, account=None):
+def write_home_chatgpt(run_dir, model_id, effort, account=None, helpers=0):
     """Codex's settings for a ChatGPT run: OpenAI's own provider, signed in with the account's ChatGPT sign-in from
-    Settings (a copy of it in the run's Codex folder, deleted with the run), the same switched-off features and tools."""
+    Settings (a copy of it in the run's Codex folder, deleted with the run), the same switched-off features and tools.
+    helpers: a team round, whose lead may have this many helper agents at once."""
     from . import frontier
     home = Path(run_dir) / "codex-home"
     home.mkdir(parents=True, exist_ok=True)
@@ -85,7 +95,6 @@ def write_home_chatgpt(run_dir, model_id, effort, account=None):
         raise FileNotFoundError("ChatGPT isn't signed in: sign in under Settings > Sign-ins")
     shutil.copyfile(src, home / "auth.json")
     os.chmod(home / "auth.json", 0o600)
-    features = "\n".join(f"{f} = false" for f in DISABLED_FEATURES)
     (home / "config.toml").write_text(f'''# Written by Model Wars Pipeline for one run. Deleted with the run.
 model = "{model_id}"
 model_provider = "openai"
@@ -106,10 +115,10 @@ enabled = false
 persistence = "none"
 
 [agents]
-enabled = false
+{team.codex_agents(helpers, model_id, effort)}
 
 [features]
-{features}
+{_features(helpers)}
 ''')
     return home
 
@@ -136,7 +145,7 @@ def keep_refreshed_sign_in(run_dir, account=None):
 
 
 def run(run_dir, prompt_text, timeout_s, events_path, final_path, stderr_path, idle_s=None, activity=None,
-        extra_env=None, stop_reason=None):
+        extra_env=None, stop_reason=None, keep_sessions=False):
     """Run one Codex turn in the sandbox. Returns timing and the final usage event.
 
     The clock starts just before the prompt is handed to Codex and stops when Codex reports the turn finished
@@ -145,10 +154,12 @@ def run(run_dir, prompt_text, timeout_s, events_path, final_path, stderr_path, i
     It's stopped when nothing has happened for idle_s seconds: no Codex event and, through activity() (the
     engine proxy's last streamed byte), no tokens from the engine. timeout_s, if set, is a limit on the total time.
     stop_reason(), if given, names a reason to stop now (a runaway reply), or returns None.
+    keep_sessions: Codex writes a session file for every agent in the run's own Codex folder (a team round's tokens are
+    counted from them); without it nothing is kept.
     """
     run_dir = Path(os.path.realpath(run_dir))
-    argv = sandbox.wrap(run_dir, [str(config.CODEX_BIN), "exec", "--ephemeral", "--skip-git-repo-check",
-                                  "--json", "-o", str(final_path), "-"])
+    argv = sandbox.wrap(run_dir, [str(config.CODEX_BIN), "exec"] + ([] if keep_sessions else ["--ephemeral"])
+                        + ["--skip-git-repo-check", "--json", "-o", str(final_path), "-"])
     env = sandbox.sandbox_env(run_dir)
     env.update(extra_env or {})
     result = {"turn_completed": None, "turn_failed": None, "errors": [], "timed_out": False,

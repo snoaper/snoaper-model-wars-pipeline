@@ -343,6 +343,11 @@ def cmd_worker(a):
         (s["stopped_because"] or "").startswith("ran the maximum") else 1
 
 
+def cmd_beside(a):
+    from . import worker
+    return worker.second_run(a.job)
+
+
 def cmd_daily(a):
     """What the 06:00 schedule runs."""
     from . import queue, upload, worker
@@ -577,6 +582,10 @@ def main(argv=None):
     w.add_argument("--skip-quiet", action="store_true",
                    help="for testing: run even if the machine isn't quiet (recorded in each run)")
     w.set_defaults(fn=cmd_worker)
+
+    bs = sub.add_parser("beside")   # no help line: the worker starts it, for the second of two frontier runs at once
+    bs.add_argument("--job", type=int, required=True)
+    bs.set_defaults(fn=cmd_beside)
 
     d = sub.add_parser("daily", help="what the 06:00 schedule runs: sync prompts, discover new models, then run the queue")
     d.add_argument("--wait", type=int, default=None)
