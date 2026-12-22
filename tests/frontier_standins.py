@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 NOW = int(time.time())
 
 COMMON = r'''
-import errno, json, os, re, socket, subprocess, sys, time, uuid
+import errno, json, os, re, signal, socket, subprocess, sys, time, uuid
 def words(prompt):
     m = re.search(r"SLOW (\d+(?:\.\d+)?)", prompt)
     if m: time.sleep(float(m.group(1)))
@@ -139,7 +139,9 @@ open("index.html", "w").write("<!doctype html><title>Fake Claude build</title>")
 by = {model: {"inputTokens": 40, "outputTokens": 420, "cacheReadInputTokens": 1000, "cacheCreationInputTokens": 2300, "costUSD": 0.5, "costBasis": "list"}}
 if "OTHERMODEL" in prompt: by["claude-other-1"] = {"inputTokens": 1, "outputTokens": 1, "costUSD": 0.0001, "costBasis": "list"}
 if "TEAM" not in prompt: reply("msg_1", 40, 2300, 1000, 420)
-if "LINGER" in prompt: background(("b1", "local_bash"))
+if "LINGER" in prompt:
+    background(("b1", "local_bash"))
+    signal.signal(signal.SIGTERM, lambda *a: (background(), sys.exit(143)))   # stopped, it stops its command first
 result(facts(prompt, tools=tools, args=args[1:], env=seen, proxy=os.environ.get("HTTPS_PROXY")),
        {"input_tokens": 10, "cache_creation_input_tokens": 50, "cache_read_input_tokens": 1000, "output_tokens": 200}, by, 0.5)
 while True:   # as the real one does, it stays open until its input closes, and answers whatever it's told

@@ -249,7 +249,8 @@ def run(run_dir, prompt_text, model_id, effort, gate_port, timeout_s, events_pat
                                                              "apiKeySource", "claude_code_version", "effort")}
                 elif kind == "system" and ev.get("subtype") == "background_tasks_changed":
                     background = bool(ev.get("tasks"))
-                    answered[0] = None
+                    if not result.get("ended_waiting"):   # stopping the leftover command ends it too
+                        answered[0] = None
                 elif kind == "rate_limit_event":
                     try:
                         usage.note_claude(ev.get("rate_limit_info"), model=model_id, account=account)   # for Settings
