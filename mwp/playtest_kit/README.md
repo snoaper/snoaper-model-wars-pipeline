@@ -74,5 +74,5 @@ createRequire(import.meta.url)("playtest") from node:module. require("playwright
   first-person game: click, turn 300 0 0.5s, KeyW 1s, click.
 - There's no GPU. A rich scene can run at a few frames a second here and at 60 on a player's Mac, so judge the looks, the
   controls and the faults, and judge weight by the drawing numbers. Move things by time passed, not by frames, and slow
-  frames won't change how your game plays. A smaller --size draws faster.
+  frames won't change how your game plays. A smaller --size draws faster. WebGL works; WebGPU has no adapter here.
 - Two browsers can be open at once in a run. A third waits its turn, for up to 3 minutes, and says so.

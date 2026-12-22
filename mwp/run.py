@@ -482,7 +482,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                 result = codex.run(run_dir, prompt_text, limit_s, bundle / "events.jsonl",
                                    run_dir / "final-message.txt", bundle / "codex-stderr.log",
                                    idle_s=config.IDLE_STOP_MIN * 60, activity=lambda: proxy.last_activity,
-                                   extra_env={**gate_env, **kit_env} if gate_env else None, keep_sessions=bool(helpers),
+                                   extra_env={**(gate_env or {}), **kit_env} or None, keep_sessions=bool(helpers),
                                    stop_reason=lambda: "runaway reply" if getattr(proxy, "runaway", None) else heat_stop_reason())
         finally:
             disturbance = watch.stop() if watch else None
