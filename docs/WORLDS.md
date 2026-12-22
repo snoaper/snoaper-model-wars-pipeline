@@ -43,6 +43,25 @@ that would make someone click, and has to reach it.
 
 Two models may build such a round at the same time, when both run on their providers' servers. The cards say so.
 
+## What the first two showed
+
+Both were built at the same time on 22 December 2026, at Max effort, and both passed the round's five multiplayer checks.
+
+| | The Last Wash | SUNDOWN |
+|---|---|---|
+| Model | GPT-6.2-Sol | Claude Sonnet 5.6 |
+| The world | A midnight laundromat whose tiled floor hangs on one bedsheet, so every step and cage sends waves through it | The sun didn't set, it landed. You're a beetle, rolling it up a snowbound valley before it goes out |
+| Team | a lead and 7 helpers | a lead and 13 helpers |
+| Time | 48 minutes | 1 hour 34 minutes |
+| Tokens, and what they'd cost at list price | 60 million, $12.33 | 129 million, $37.92 |
+| Weak spots, by its own report | Waves are hard to follow from across the floor; heavy cages are hard to steer at an angle | Its test script wins in under 3 minutes, not 5 to 10; the sunrise is partly staged; the last change to the difficulty wasn't measured |
+
+- **What worked:** rough sketches before choosing, one written plan, an owner for each part, a script that plays the whole
+  game, and a reviewer who built none of it.
+- **What to ask for more firmly next time:** neither used its two hours, so "for as long as you have time" isn't enough if
+  you want them used. And a game's length should be measured, not only asked for.
+- **What only people can judge:** neither model could hear its sound, use a real phone or say whether its game is fun.
+
 ## Writing another one
 
 The round's entry in the site's catalog asks for what it needs:
