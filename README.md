@@ -75,6 +75,8 @@ Speed and timing vary with hardware. The tokens and the build should be close to
 - Optional, for the rounds that ask for it: [Blender](https://www.blender.org/download/) for Apple silicon, copied from its
   disk image to `data/engines/blender/<version>/Blender.app`. Runs then have a `blender` command (see
   [USAGE.md](docs/USAGE.md#blender-in-a-run)).
+- Optional, for the rounds that give their models a browser: `./mw playtest install` (365 MB, see
+  [USAGE.md](docs/USAGE.md#a-browser-in-a-run)).
 
 ## Quick start
 
@@ -203,6 +205,7 @@ Settings are saved in `data/settings.json`, which stays on your Mac.
 | `mwp/engines/` | exo and Ollama |
 | `mwp/web/` | the dashboard page |
 | `mwp/blender_guard/` | the start-up script every Blender in a run loads, so its renders use Cycles on the CPU (runs have no GPU) |
+| `mwp/playtest_kit/` | what a model plays its own build with, in a round that gives it a browser: the `playtest` command, a test server with rooms, and a module for its scripts |
 | `app/` | the Mac app around the dashboard, the screenshot tool for game cards and the check tool for round checks (Swift) |
 | `mwp/checks/` | automatic checks for a round whose prompt names functions to test, run in the build's page. No round has any now: the old engineering checks are kept in `tests/check_pages/checks/` (see [USAGE.md](docs/USAGE.md#uploading-to-snoaperuk)) |
 | `prompts/site/` | each Model Wars round's prompt, copied from snoaper.uk by `./mw prompts sync`, with its starter files in `inputs/` |

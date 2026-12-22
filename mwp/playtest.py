@@ -7,6 +7,7 @@ a run that gets the browser (sandbox.py, browser=True) may read those and nothin
 `playtest` command and require("playtest"), is mwp/playtest_kit, which stage() copies into the run.
 """
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -37,10 +38,12 @@ CORE_VERSION = "1.66.1"
 # npm's published integrity for playwright-core 1.66.1 (Apache-2.0), a base64 SHA-512.
 CORE_SHA512 = "lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg=="
 
-# What the sandbox must allow beyond reading and mapping app_roots(), and nothing else (found on 22 December 2026 from
-# the kernel's own log of what it refused): the browser's processes find each other through a Mach service named after
-# the browser's process id; the notification centre's shared memory is read when it starts; and frames pass between
-# its processes as IOSurfaces. None of these gives it a GPU or a window.
+# What the sandbox allows it beyond reading and mapping app_roots(), and nothing else (found on 22 December 2026 from the
+# kernel's own log of what it refused, then by leaving out one rule at a time):
+# - its processes find each other through a Mach service named after the browser's process id: without that it aborts;
+# - it reads the notification centre's shared memory as it starts: version 161 works without that too, but always asks;
+# - frames pass between its processes as IOSurfaces: without them there's no WebGL and there are no pictures.
+# None of these gives it a GPU or a window.
 SANDBOX_RULES = r"""
 ;; the play-testing browser (playtest.py)
 (allow mach-register mach-lookup (global-name-regex #"^org\.chromium\.Chromium\.MachPortRendezvousServer\.[0-9]+$"))
@@ -213,9 +216,18 @@ def install(log=print):
     into place in one step, so a half-finished install never counts, and running it again carries on. Returns
     versions(); raises PlaytestError when something can't be installed."""
     ROOT.mkdir(parents=True, exist_ok=True)
-    for left in list(ROOT.glob(".new-*")) + list(ROOT.glob(".old-*")):   # from an install that was cut off
-        if time.time() - left.stat().st_mtime > 3600:
+    with open(ROOT / ".lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise PlaytestError("another install is going on; try again when it's done")
+        for left in [*ROOT.glob(".new-*"), *ROOT.glob(".old-*")]:   # from one that was cut off: nobody else has the lock
             shutil.rmtree(left, ignore_errors=True)
+        _install_missing(log)
+    return versions()
+
+
+def _install_missing(log):
     for name, there, get in (
             (f"Node {NODE_VERSION}", node, _install_node),
             (f"playwright-core {CORE_VERSION}", core, _install_core),
@@ -234,7 +246,6 @@ def install(log=print):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
         log(f"{name}: installed")
-    return versions()
 
 
 # ---------- in a run ----------

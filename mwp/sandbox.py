@@ -49,8 +49,8 @@ def _q(p):
 
 def profile(run_dir, harness=(), browser=False):
     """harness: more programs the run may read and run, besides Codex (Claude Code, for a Claude run). Blender, when
-    installed, is added too, with its run guard (read only). browser: the play-testing browser as well (playtest.py):
-    its folders, and the three rules it can't start without."""
+    installed, is added too, with its run guard (read only). browser: the play-testing browser as well (playtest.py),
+    with its folders and its three rules."""
     run_dir = os.path.realpath(run_dir)
     codex = os.path.realpath(config.CODEX_APP)
     blender_apps, blender_reads = blender.read_roots()
