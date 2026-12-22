@@ -10,9 +10,10 @@ Both are part of this run, and neither reaches the internet.
     playtest look --players 2 --keys1 "KeyW 2s" --keys2 "KeyA 1s, click 640 360"
     playtest look "index.html?level=3" --size 390x844 --wait 5
 
-It prints where the pictures are (in $TMPDIR/shots, never in your workspace: open them and look), what each frame draws,
-and every problem: console errors, errors in the page, failed requests, and requests to other sites, which a build can't
-make. It ends with code 1 when there was a problem, and always within 2 minutes of its turn.
+It prints where the pictures are (in $TMPDIR/shots, never in your workspace), what each frame draws, and every problem:
+console errors, errors in the page, failed requests, and requests to other sites, which a build can't make. View the
+pictures with your image tool: the shell's open command can't show anything here. It ends with code 1 when there was a
+problem, and always within 2 minutes of its turn.
 
     --players N       N players (up to 8), each with a page and storage of their own, together in a new room
     --keys "..."      what every player does; --keys1 to --keys8 are for one player only
@@ -44,7 +45,7 @@ Save a script in $TMPDIR, so it isn't published with your build, and run it with
         await game.keys("KeyW 1s, Space", 0);          // players count from 0 in scripts
         const [one, two] = game.pages;                 // a Playwright page for each player
         console.log(await two.evaluate(() => document.title), await two.locator("#score").textContent());
-        console.log(await game.shot("after-the-jump", 1));               // the picture's path
+        console.log(await game.shot("after-the-jump", 1));               // the picture's path, for your image tool
         const film = game.film({ seconds: 3, frames: 12 }, 0);           // film while you play
         await game.keys("KeyD 1s", 0);
         console.log(await film);                                         // the film's path

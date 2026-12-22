@@ -49,9 +49,16 @@ async function look(page, options, say) {
   const everyone = keys.parse(options.keys);
   const each = Array.from({ length: players }, (_, i) => [...everyone, ...keys.parse(options.each[i])]);
   const lines = Array.from({ length: players }, () => []);   // what there is to say about each player
+  let pictures = 0;
   const extra = [];
   let game = null;
   const tell = () => {
+    // Said beside the paths: a model ran `open` on one, which shows nothing here, and then described a picture it hadn't
+    // seen (22 December 2026).
+    if (pictures) {
+      say("view " + (pictures > 1 ? "these pictures" : "this picture")
+        + " with your image tool (the shell's open command can't show anything here):");
+    }
     lines.flat().forEach(say);
     if (options.log && game) {
       if (game.log.length > 60) say("the console's last 60 messages:");
@@ -84,15 +91,20 @@ async function look(page, options, say) {
       if (options.film) {
         await new Promise((started) => {   // its first moment comes before the first key
           filming = game.film({ seconds: options.film, name: name + "-film", started }, i).then(
-            (file) => lines[i].push("film of player " + (i + 1) + ": " + file + " (12 moments over " + options.film + " s, in rows)"),
-            failed(i, "film")).finally(started);
+            (file) => {
+              pictures += 1;
+              lines[i].push("film of player " + (i + 1) + ": " + file + " (12 moments over " + options.film + " s, in rows)");
+            }, failed(i, "film")).finally(started);
         });
       }
       await Promise.all([filming, keys.play(p, each[i]).catch(failed(i, "keys"))]);
       if (await stuck()) return;
       const seconds = Math.min(10, (Date.now() - began) / 1000);
       const drawn = await Promise.all([game.fps(i, seconds), game.drawing(i, seconds)]).catch(failed(i, "stuck"));
-      await game.shot(name, i).then((file) => lines[i].unshift("player " + (i + 1) + ": " + file), failed(i, "picture"));
+      await game.shot(name, i).then((file) => {
+        pictures += 1;
+        lines[i].unshift("player " + (i + 1) + ": " + file);
+      }, failed(i, "picture"));
       if (drawn) lines[i].push("drawing of player " + (i + 1) + ": " + drawingLine(...drawn));
     }));
     return tell();
