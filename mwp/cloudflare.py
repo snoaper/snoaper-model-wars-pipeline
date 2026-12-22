@@ -212,6 +212,15 @@ def _worker_config(account_id, database_id, token_sha):
         f"database_name = {q(NAME)}",
         f"database_id = {q(database_id)}",
         "",
+        "# Rooms, where people play a build together (docs/UPLOAD.md). The migration stays as it is.",
+        "[[durable_objects.bindings]]",
+        'name = "ROOMS"',
+        'class_name = "Room"',
+        "",
+        "[[migrations]]",
+        'tag = "rooms-1"',
+        'new_sqlite_classes = ["Room"]',
+        "",
     ])
 
 

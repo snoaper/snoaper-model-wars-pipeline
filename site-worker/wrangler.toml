@@ -31,3 +31,13 @@ bucket_name = "model-wars-runs"      # make it first: npx wrangler r2 bucket cre
 binding = "DB"
 database_name = "model-wars-runs"    # make it first: npx wrangler d1 create model-wars-runs
 database_id = ""                     # yours: the id that command prints
+
+# Rooms, where people play a build together: one Durable Object each, of the class in room.js. Leave these lines as they
+# are. The migration makes the class once, and a Worker can't be rolled back to before it (docs/UPLOAD.md, "Rooms").
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "rooms-1"
+new_sqlite_classes = ["Room"]
