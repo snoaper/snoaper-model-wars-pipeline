@@ -48,7 +48,10 @@ def address(url, round_id):
         return url
     first = (DIR / f"{round_id}.js").read_text().split("\n", 1)[0]
     m = re.match(r"// open with (\?\S+)$", first)
-    return url + m.group(1).replace("*", secrets.token_hex(4)) if m else url
+    if not m:
+        return url
+    more = m.group(1).replace("*", secrets.token_hex(4))
+    return url + ("&" + more[1:] if "?" in url else more)
 
 
 def tool():

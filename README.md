@@ -207,7 +207,7 @@ Settings are saved in `data/settings.json`, which stays on your Mac.
 | `mwp/blender_guard/` | the start-up script every Blender in a run loads, so its renders use Cycles on the CPU (runs have no GPU) |
 | `mwp/playtest_kit/` | what a model plays its own build with, in a round that gives it a browser: the `playtest` command, a test server with rooms, and a module for its scripts |
 | `app/` | the Mac app around the dashboard, the screenshot tool for game cards and the check tool for round checks (Swift) |
-| `mwp/checks/` | automatic checks for a round whose prompt names functions to test, run in the build's page. No round has any now: the old engineering checks are kept in `tests/check_pages/checks/` (see [USAGE.md](docs/USAGE.md#uploading-to-snoaperuk)) |
+| `mwp/checks/` | automatic checks for a round, run in the build's page once it's online. The multiplayer round has them: a second player joins, and what one does must reach the other. The old engineering checks are kept in `tests/check_pages/checks/` (see [USAGE.md](docs/USAGE.md#uploading-to-snoaperuk)) |
 | `prompts/site/` | each Model Wars round's prompt, copied from snoaper.uk by `./mw prompts sync`, with its starter files in `inputs/` |
 | `isolation-block.txt` | the isolation rules added after every prompt |
 | `site-worker/` | the Cloudflare Worker that receives uploads, lists result cards, holds the rooms where people play a build together and, set up from Settings, serves your own results page |

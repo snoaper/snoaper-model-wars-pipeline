@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- A stand-in build for tests/checks_test.py: squares that move with W, A, S and D, together in a room. The test writes
+     other kinds of it too: "menu" waits for a click before it joins, "silent" never tells anyone where its square is,
+     and "fragile" breaks when somebody leaves. -->
+<html><head><meta charset="utf-8"><title>Squares</title></head><body>
+<canvas width="640" height="360"></canvas>
+<script src="rooms.js"></script>
+<script>
+const KIND = "good";
+const pen = document.querySelector("canvas").getContext("2d");
+const held = new Set(), me = {x: 320, y: 180};
+addEventListener("keydown", (e) => held.add(e.code));
+addEventListener("keyup", (e) => held.delete(e.code));
+async function play() {
+  const room = await Rooms.join({name: "Square"});
+  if (KIND === "fragile") room.on("leave", () => setTimeout(() => { throw new Error("nobody to draw"); }));
+  requestAnimationFrame(function frame() {
+    me.x += 3 * (held.has("KeyD") - held.has("KeyA"));
+    me.y += 3 * (held.has("KeyS") - held.has("KeyW"));
+    if (KIND !== "silent") room.set(me);
+    pen.clearRect(0, 0, 640, 360);
+    for (const p of room.players.values()) if (p.state) pen.fillRect(p.state.x - 10, p.state.y - 10, 20, 20);
+    requestAnimationFrame(frame);
+  });
+}
+if (KIND === "menu") addEventListener("click", play, {once: true}); else play();
+</script></body></html>
