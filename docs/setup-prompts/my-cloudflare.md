@@ -27,7 +27,8 @@ What the setup makes on my account:
 - an R2 bucket and a D1 database, both called `model-wars-results`;
 - the Worker in `site-worker/`, deployed as `model-wars-results` in standalone mode on my workers.dev address. It
   serves the upload API, a catalog (the rounds from the Settings > Prompts from catalog, with only my results), a
-  results page at `/`, and each build at `/<run id>/`;
+  results page at `/`, and each build at `/<run id>/`. Its rooms, where people play a build together, are Durable
+  Objects (`docs/UPLOAD.md` says what they cost);
 - an upload token, which goes into my Keychain. The Worker gets only its fingerprint.
 
 Its Worker settings are written to `site-worker/wrangler.standalone.local.toml`, which Git ignores.

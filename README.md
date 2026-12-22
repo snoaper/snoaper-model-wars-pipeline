@@ -207,8 +207,8 @@ Settings are saved in `data/settings.json`, which stays on your Mac.
 | `mwp/checks/` | automatic checks for a round whose prompt names functions to test, run in the build's page. No round has any now: the old engineering checks are kept in `tests/check_pages/checks/` (see [USAGE.md](docs/USAGE.md#uploading-to-snoaperuk)) |
 | `prompts/site/` | each Model Wars round's prompt, copied from snoaper.uk by `./mw prompts sync`, with its starter files in `inputs/` |
 | `isolation-block.txt` | the isolation rules added after every prompt |
-| `site-worker/` | the Cloudflare Worker that receives uploads, lists result cards and, set up from Settings, serves your own results page |
-| `tests/` | tests for model discovery, the Models switches, the upload, the publishing steps, the setup prompts, starter files, the round checks and the Worker |
+| `site-worker/` | the Cloudflare Worker that receives uploads, lists result cards, holds the rooms where people play a build together and, set up from Settings, serves your own results page |
+| `tests/` | tests for model discovery, the Models switches, the upload, the publishing steps, the setup prompts, starter files, the round checks, the Worker and the rooms |
 | `docs/` | the details: [USAGE.md](docs/USAGE.md) (every command and stage), [ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams), [UPLOAD.md](docs/UPLOAD.md) (how results reach the site), [setup-prompts/](docs/setup-prompts/) (the Setup prompts in Settings) |
 
 `data/` holds this machine's runs, queue and ledger. It's made on first use and isn't in the repository.
@@ -320,6 +320,18 @@ python3 tests/celebrate_test.py
 
 ```bash
 /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/worker_test.mjs
+```
+
+```bash
+/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/rooms_core_test.mjs
+```
+
+```bash
+/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/rooms_client_test.mjs
+```
+
+```bash
+/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/rooms_guide_test.mjs
 ```
 
 ## Licence

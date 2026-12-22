@@ -105,7 +105,8 @@ both builds on this Mac and skips publishing. Only the files in the workspace pa
 | Dashboard | [mwp/dashboard.py](../mwp/dashboard.py), [mwp/web/index.html](../mwp/web/index.html), [mwp/live.py](../mwp/live.py) (live run figures) |
 | Mac app | [app/ModelWarsPipeline.swift](../app/ModelWarsPipeline.swift), [app/build.sh](../app/build.sh) |
 | The website's Worker | [site-worker/](../site-worker/) |
-| Tests | [tests/upload_test.py](../tests/upload_test.py), [tests/worker_test.mjs](../tests/worker_test.mjs), [tests/mock_site.py](../tests/mock_site.py) (stand-in website) |
+| Rooms, where people play a build together | [site-worker/rooms-core.js](../site-worker/rooms-core.js) (the rules), [site-worker/room.js](../site-worker/room.js) (one room on Cloudflare), [site-worker/starters/rooms.js](../site-worker/starters/rooms.js) (the script a build uses), [site-worker/starters/ROOMS.md](../site-worker/starters/ROOMS.md) (the guide a model gets) |
+| Tests | [tests/upload_test.py](../tests/upload_test.py), [tests/worker_test.mjs](../tests/worker_test.mjs), [tests/rooms_core_test.mjs](../tests/rooms_core_test.mjs), [tests/rooms_client_test.mjs](../tests/rooms_client_test.mjs), [tests/rooms_guide_test.mjs](../tests/rooms_guide_test.mjs), [tests/mock_site.py](../tests/mock_site.py) (stand-in website) |
 | Diagrams | the `.svg` files in [docs/](./) |
 
 </details>
