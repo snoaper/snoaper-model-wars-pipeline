@@ -169,12 +169,14 @@ DEV_PORTS = [p + (SLOT - 1) for p in (3000, 4173, 5000, 5173, 8000, 8080, 8888)]
 # A run starts only if free memory covers the model plus this much working room.
 MEMORY_HEADROOM_GB = float(os.environ.get("MWP_MEMORY_HEADROOM_GB", "6"))
 # Every run is stopped after RUN_TIME_LIMIT_MIN minutes in all (from 20 December 2026; before that runs had no total
-# limit, and one reply ran on for six hours), or sooner when nothing has happened for IDLE_STOP_MIN minutes: no tokens
-# streamed from the engine and no Codex events (commands, file edits, messages). A job's own --timeout can only make the
-# limit shorter; 0 means the standard limit.
+# limit, and one reply ran on for six hours). A job's own --timeout can only make the limit shorter.
+# Space the nudges evenly across a quiet spell, then give the last one time to reach the model.
 RUN_TIME_LIMIT_MIN = int(os.environ.get("MWP_RUN_TIME_LIMIT_MIN", "180"))
 DEFAULT_TIMEOUT_MIN = 0
 IDLE_STOP_MIN = float(os.environ.get("MWP_IDLE_STOP_MIN", "20"))
+IDLE_NUDGES = 4
+FINAL_NUDGE_GRACE_S = 30
+EXIT_WAIT_S = 30   # how long Codex gets to close once its turn is over, before what's left of it is stopped
 
 # The machine-quiet check (mwp/quiet.py). A queued job waits until all of these hold.
 QUIET = {

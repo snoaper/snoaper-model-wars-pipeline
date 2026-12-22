@@ -631,12 +631,20 @@ function activity(a) {
     const words = {setup: "Loading the model", loaded: "Loading the model", sandbox: "Checking the sandbox", checks: "Checking the build", wipe: "Wiping the run", upload: "Sending to " + siteHost(), listed: "Listed"};
     return `<span class="act c-blue"><i></i>${esc(words[a.step] || a.step)}</span>`;
   }
-  const quiet = now() - (a.last_activity || a.building_started || a.started_at || now());
-  const limit = (S.idle_stop_min || 20) * 60;
-  if (quiet < 60) return `<span class="act c-green"><i></i>Active · last token ${Math.max(0, Math.round(quiet))} s ago</span>`;
+  const t = now(), n = a.nudges;
+  const quiet = Math.max(0, t - (a.last_activity || a.building_started || a.started_at || t));
+  const limit = n ? n.interval_seconds * n.limit : (S.idle_stop_min || 20) * 60;
+  if (quiet < 60 && !n?.attempts) {
+    const label = n?.source === "workspace" ? "File updated" : "Last activity";
+    return `<span class="act c-green"><i></i>Active · ${label} ${Math.round(quiet)} s ago</span>`;
+  }
+  if (!limit) return `<span class="act c-amber"><i></i>Quiet for ${dur(quiet)}</span>`;
   const pct = Math.min(100, (quiet / limit) * 100).toFixed(1);
-  return `<span class="act c-amber"><i></i>Quiet for ${dur(quiet)} · stops at ${dur(limit)}</span>
-    <span class="qbar" role="img" aria-label="${dur(quiet)} of the ${S.idle_stop_min} quiet minutes before the run is stopped"><span style="width:${pct}%"></span></span>`;
+  const next = n && (n.attempts === n.limit ? "Stops" : n.attempts ? "Next nudge" : "First nudge");
+  const status = n ? `${next} in ${dur(Math.ceil(n.next_at - t))}` : `Stops at ${dur(limit)}`;
+  const count = n?.attempts ? `<span class="small">${n.sent} of ${n.limit} nudges sent${n.sent < n.attempts ? ` · ${n.attempts - n.sent} failed` : ""}</span>` : "";
+  return `<span class="act c-amber"><i></i>Quiet for ${dur(quiet)} · ${status}</span>
+    <span class="qbar" aria-hidden="true"><span style="width:${pct}%"></span></span>${count}`;
 }
 
 // ---------- sections ----------

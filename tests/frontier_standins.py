@@ -1,6 +1,7 @@
 """Stand-in Codex and Claude Code programs, for the tests of rounds with a team (team_test.py) and of two frontier runs
 at once (beside_test.py). They run inside the real sandbox with the system's python3, and do what the task's words say:
-TEAM (lead a team), SLOW n (take n seconds), SERVER (leave one running), LINGER (Claude Code waiting for a server),
+TEAM (lead a team), SLOW n (take n seconds), SERVER (leave one running), LINGER (Claude Code kept open by a server it
+left running, with STOPS if it stops it when it's reminded), HANGS (Codex that doesn't close when its turn is over),
 MISMATCH and OTHERMODEL (a team whose record is wrong), PORTS (try both runs' localhost ports), LOOK (play its page in
 the run's own browser, two players at once, as a model would).
 
@@ -16,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 NOW = int(time.time())
 
-COMMON = r'''#!/usr/bin/python3 -I
+COMMON = r'''
 import errno, json, os, re, socket, subprocess, sys, time, uuid
 def words(prompt):
     m = re.search(r"SLOW (\d+(?:\.\d+)?)", prompt)
@@ -39,12 +40,11 @@ def facts(prompt, **more):
 T0 = time.time()
 '''
 
-CODEX = COMMON + r'''
-if "--version" in sys.argv:
-    print("codex-cli 0.0.0-test"); sys.exit(0)
-prompt = sys.stdin.read()
+CODEX = (ROOT / "tests" / "mock_codex.py").read_text() + COMMON + r'''
+cfg = open(os.path.join(os.environ["CODEX_HOME"], "config.toml")).read() if "--version" not in sys.argv else ""
+kept = "[agents]\nenabled = true" in cfg
+prompt = start(ephemeral=not kept)
 home = os.environ["CODEX_HOME"]
-cfg = open(os.path.join(home, "config.toml")).read()
 model = re.search(r'^model = "([^"]+)"', cfg, re.M).group(1)
 effort = re.search(r'^model_reasoning_effort = "([^"]+)"', cfg, re.M).group(1)
 def iso(t): return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + ".000Z"
@@ -79,23 +79,31 @@ if "TEAM" in prompt:
     a = Agent("/root/world", 1, T0 + 12, lead); a.reply(2000, 1500, 200, 20)
     b = Agent("/root/hero", 1, T0 + 14, lead); b.reply(3000, 2500, 300, model="gpt-other-1" if "OTHERMODEL" in prompt else model)
     c = Agent("/root/hero/gait", 2, T0 + 20, b); c.reply(400, 0, 40); c.done()
+    event("item/completed", item={"type": "subAgentActivity", "id": "call_1", "kind": "started", "agentThreadId": a.id, "agentPath": a.path})
+    if "QUIETLEAD" in prompt:   # only a helper is at work: its thread's events are all there is
+        for _ in range(14):
+            time.sleep(0.5)
+            print(json.dumps({"method": "item/reasoning/summaryTextDelta", "params": {"threadId": a.id, "delta": "thinking"}}), flush=True)
     time.sleep(2.5)   # long enough for the live record to be read once
     b.done(); a.reply(2500, 2000, 100); a.done()
     lead.reply(1500, 1000, 150, 60); lead.done()
     usage = {"input_tokens": 2500, "cached_input_tokens": 1000, "output_tokens": 250 + (5 if "MISMATCH" in prompt else 0), "reasoning_output_tokens": 110}
 words(prompt)
 open("index.html", "w").write("<!doctype html><title>Fake ChatGPT build</title>")
-final = sys.argv[sys.argv.index("-o") + 1]
-open(final, "w").write(facts(prompt, ephemeral="--ephemeral" in sys.argv, agents=re.search(r"\[agents\]\n(.*?)\n\n", cfg, re.S).group(1),
-                             v2=re.search(r"multi_agent_v2(?: = |\]\n)([^\n]*(?:\n[^\n]+)?)", cfg).group(1), proxy=os.environ.get("HTTPS_PROXY")))
-print(json.dumps({"type": "thread.started"}), flush=True)
-print(json.dumps({"type": "turn.completed", "usage": usage}), flush=True)
+names = {"input_tokens": "inputTokens", "cached_input_tokens": "cachedInputTokens", "output_tokens": "outputTokens", "reasoning_output_tokens": "reasoningOutputTokens"}
+finish(facts(prompt, ephemeral=not kept, agents=re.search(r"\[agents\]\n(.*?)\n\n", cfg, re.S).group(1),
+             v2=re.search(r"multi_agent_v2(?: = |\]\n)([^\n]*(?:\n[^\n]+)?)", cfg).group(1), proxy=os.environ.get("HTTPS_PROXY")),
+       **{names[k]: v for k, v in usage.items()})
+if "HANGS" in prompt: time.sleep(120)
 '''
 
-CLAUDE = COMMON + r'''
+CLAUDE = "#!/usr/bin/python3 -I" + COMMON + r'''
 if "--version" in sys.argv:
     print("9.9.9 (Claude Code)"); sys.exit(0)
-prompt = sys.stdin.read()
+def said():
+    line = sys.stdin.readline()
+    return json.loads(line)["message"]["content"] if line else None
+prompt = said()
 args = sys.argv
 model = args[args.index("--model") + 1]; tools = args[args.index("--tools") + 1]
 def out(ev): print(json.dumps(ev), flush=True)
@@ -109,6 +117,7 @@ def reply(mid, i, cw, cr, o, who=None):
     out(dict(base, type="assistant", message={"id": mid, "usage": dict(u, output_tokens=o)}))
 def task(tid, depth, what):
     out({"type": "system", "subtype": "task_started", "task_type": "local_agent", "task_id": tid, "tool_use_id": "tu_" + tid, "description": what, "spawn_depth": depth})
+def background(*tasks): out({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": t, "task_type": k} for t, k in tasks]})
 def over(tid): out({"type": "system", "subtype": "task_notification", "task_id": tid, "status": "completed", "usage": {"total_tokens": 900}})
 def result(text, usage, by_model, cost):
     out({"type": "result", "subtype": "success", "is_error": False, "num_turns": 2, "result": text, "usage": usage, "modelUsage": by_model, "total_cost_usd": cost})
@@ -121,17 +130,24 @@ if "TEAM" in prompt:
     task("t3", 2, "The hero's walk"); reply("msg_h3", 5, 100, 0, 10, "tu_t3")
     time.sleep(2.5)
     if "CUT" in prompt: time.sleep(60)
+    background(("t1", "local_agent"), ("t2", "local_agent"))   # it isn't waiting for these two
     result("waiting for my helpers", {"input_tokens": 10, "output_tokens": 100}, {model: {"inputTokens": 25, "outputTokens": 160, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 2100, "costUSD": 0.2, "costBasis": "list"}}, 0.2)
-    over("t3"); over("t2"); over("t1")
+    over("t3"); over("t2"); over("t1"); background()
     reply("msg_2", 10, 50, 1000, 200)
 words(prompt)
 open("index.html", "w").write("<!doctype html><title>Fake Claude build</title>")
 by = {model: {"inputTokens": 40, "outputTokens": 420, "cacheReadInputTokens": 1000, "cacheCreationInputTokens": 2300, "costUSD": 0.5, "costBasis": "list"}}
 if "OTHERMODEL" in prompt: by["claude-other-1"] = {"inputTokens": 1, "outputTokens": 1, "costUSD": 0.0001, "costBasis": "list"}
 if "TEAM" not in prompt: reply("msg_1", 40, 2300, 1000, 420)
+if "LINGER" in prompt: background(("b1", "local_bash"))
 result(facts(prompt, tools=tools, args=args[1:], env=seen, proxy=os.environ.get("HTTPS_PROXY")),
        {"input_tokens": 10, "cache_creation_input_tokens": 50, "cache_read_input_tokens": 1000, "output_tokens": 200}, by, 0.5)
-if "LINGER" in prompt: time.sleep(120)
+while True:   # as the real one does, it stays open until its input closes, and answers whatever it's told
+    text = said()
+    if text is None: break
+    if "STOPS" in prompt: background()
+    reply("msg_again_%d" % time.time_ns(), 1, 0, 0, 1)
+    result("still here, told: " + text, {"input_tokens": 1, "output_tokens": 1}, by, 0.5)
 '''
 
 

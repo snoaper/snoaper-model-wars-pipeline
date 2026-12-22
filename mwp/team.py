@@ -7,7 +7,7 @@ run's one workspace and sandbox, each the run's own model at the run's own effor
 
 What makes it a fair measurement is counting every agent. Neither harness's usual total does: Codex's turn.completed
 and Claude Code's result usage are the lead's alone. So:
-- Codex keeps a session file per agent (it isn't run --ephemeral here), with one record for every reply from OpenAI. Each
+- Codex keeps a session file per agent (a team's thread isn't ephemeral), with one record for every reply from OpenAI. Each
   reply is counted once, by its id. Codex's own total leaves out the replies it used to shorten a long conversation
   (compaction), which cost tokens all the same, so they're counted here. The lead's other replies must add up to Codex's
   own total for the lead. (Checked on 46 compacted sessions on this Mac, 22 December 2026: exact in every one.)

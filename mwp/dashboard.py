@@ -1113,7 +1113,7 @@ def _arena(run, lv, titles):
         eng = lv.get("engine") or {}
         arena = {k: lv.get(k) for k in ("job_id", "run_id", "model", "effort", "round_title", "task", "step", "steps",
                                         "started_at", "building_started", "tokens", "speed", "cost_usd", "memory",
-                                        "gpu_pct", "cpu_pct", "peaks", "last_activity", "streaming", "outcome", "reached",
+                                        "gpu_pct", "cpu_pct", "peaks", "last_activity", "nudges", "streaming", "outcome", "reached",
                                         "outcome_detail", "ended_at", "status", "elapsed_seconds", "sandbox_checks",
                                         "updated_at", "price_source", "intelligence_wrapper", "wrapper_stage",
                                         "agents", "limit_minutes")}

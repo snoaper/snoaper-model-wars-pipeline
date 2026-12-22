@@ -45,7 +45,7 @@ FAKE_CLAUDE.write_text(r'''#!/usr/bin/python3 -I
 import json, os, subprocess, sys
 if "--version" in sys.argv:
     print("9.9.9 (Claude Code)"); sys.exit(0)
-prompt = sys.stdin.read()
+prompt = json.loads(sys.stdin.readline())["message"]["content"]
 fd = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR")
 if fd: os.read(int(fd), 4096)
 def out(ev): print(json.dumps(ev), flush=True)

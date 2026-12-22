@@ -15,6 +15,7 @@ from .egress import EgressGate
 from .engines import EngineError, route
 from .package import scan_for_sign_ins
 from .proxy import EngineProxy, is_loopback
+from .watchdog import LEFTOVER, NUDGE, schedule
 
 
 class RunBlocked(RuntimeError):
@@ -465,8 +466,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                 result = claude_code.run(run_dir, prompt_text, model_id, effort, config.PROXY_PORT, limit_s,
                                          bundle / "events.jsonl", run_dir / "final-message.txt",
                                          bundle / "claude-stderr.log", idle_s=config.IDLE_STOP_MIN * 60,
-                                         activity=lambda: proxy.last_activity, counter=counter, account=account,
-                                         helpers=helpers, extra_env=kit_env)
+                                         counter=counter, account=account, helpers=helpers, extra_env=kit_env)
             elif intelligence_wrapper:
                 result, run_dir = intelligence.build_and_review(
                     run_dir, bundle, proxy, model_id, effort, entry, limit_s, prompt_text, record["wrapper"], log,
@@ -481,7 +481,10 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                              "SSL_CERT_FILE": CERT_FILE} if hosted else None)
                 result = codex.run(run_dir, prompt_text, limit_s, bundle / "events.jsonl",
                                    run_dir / "final-message.txt", bundle / "codex-stderr.log",
-                                   idle_s=config.IDLE_STOP_MIN * 60, activity=lambda: proxy.last_activity,
+                                   idle_s=config.IDLE_STOP_MIN * 60,
+                                   # Hosted CLIs emit their own deltas. Unrelated HTTPS traffic can
+                                   # include keepalives and acknowledgements of our own reminders.
+                                   activity=None if hosted else lambda: proxy.last_activity,
                                    extra_env={**(gate_env or {}), **kit_env} or None, keep_sessions=bool(helpers),
                                    stop_reason=lambda: "runaway reply" if getattr(proxy, "runaway", None) else heat_stop_reason())
         finally:
@@ -520,8 +523,8 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                 "cache_write": usage.get("cache_write_input_tokens", 0),
                 "output": usage.get("output_tokens"),
                 "reasoning_output": usage.get("reasoning_output_tokens"),
-                "source": ("Sum of Codex turn.completed usage across passes" if intelligence_wrapper
-                           else "Codex turn.completed usage"),
+                "source": ("Sum of Codex thread usage across passes" if intelligence_wrapper
+                           else "Codex thread/tokenUsage/updated totals"),
             }
             if not eng.REPORTS_REASONING_TOKENS:
                 tokens["reasoning_output"] = None
@@ -541,7 +544,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                 tokens, record["token_cross_check"] = team.codex_tokens(counter, usage)
             elif hosted:   # ChatGPT: OpenAI's servers did the counting; Codex's report is the only one there is
                 record["token_cross_check"] = None
-                tokens["source"] = "Codex turn.completed usage (the model ran on OpenAI's servers)"
+                tokens["source"] = "Codex thread/tokenUsage/updated totals (the model ran on OpenAI's servers)"
             else:
                 cross = {k: engine_sum[k] for k in ("input_tokens", "cached_input_tokens", "output_tokens",
                                                     "reasoning_output_tokens")}
@@ -559,7 +562,9 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         elif result["stopped_for"] == "too hot":
             status, detail = "failed", "stopped at macOS's heat warning"   # made void below: redone once it has cooled
         elif result["timed_out"] and result["stopped_for"] == "no activity":
-            status, detail = "stalled", f"stopped after {config.IDLE_STOP_MIN:g} minutes with no activity"
+            sent = sum(n["sent"] for n in result.get("nudges", [])[-config.IDLE_NUDGES:])
+            status, detail = "stalled", (f"no progress after {config.IDLE_STOP_MIN:g} quiet minutes and the final "
+                                          f"response window ({sent} of {config.IDLE_NUDGES} nudges sent)")
         elif result["timed_out"]:
             status, detail = "timeout", f"stopped at its {limit_label(timeout_min)} limit"
         elif result["turn_completed"] and (result["exit_code"] == 0 or result.get("ended_waiting")):
@@ -602,6 +607,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         zip_info = package.make_zip(workspace, bundle / "source.zip", files) if files else None
         entry_file = package.entry_page([f["path"] for f in files])
 
+        interval, grace = schedule(config.IDLE_STOP_MIN * 60)
         record.update({
             "status": status,
             "status_detail": detail,
@@ -623,10 +629,16 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                        "finished_at": iso(result["t_turn_end"] or result["t_exit"]),
                        "elapsed_seconds": result["elapsed_seconds"],
                        "boundary": ("first prompt handed to Codex -> last pass finished, including checks between passes"
-                                    if intelligence_wrapper else "prompt handed to Codex -> Codex reports the turn finished"),
+                                    if intelligence_wrapper else "session started -> final result or stop"),
                        "setup_seconds": setup_s, "model_load_seconds": placement["load_seconds"],
                        "time_limit_seconds": timeout_min * 60,
-                       "idle_stop_seconds": config.IDLE_STOP_MIN * 60,
+                       "idle_stop_seconds": interval * config.IDLE_NUDGES + grace,
+                       "nudge_interval_seconds": interval, "nudge_limit": config.IDLE_NUDGES,
+                       "final_nudge_grace_seconds": grace,
+                       "nudges": result.get("nudges", []),
+                       **({"nudge_text": NUDGE} if any("about" not in n for n in result.get("nudges", [])) else {}),
+                       **({"leftover_nudge_text": LEFTOVER} if any("about" in n for n in result.get("nudges", [])) else {}),
+                       "idle_seconds_at_stop": result.get("idle_seconds"),
                        "timed_out": result["timed_out"], "stopped_for": result["stopped_for"]},
             "tokens": tokens,
             "cost": ((pricing.claude_code_cost(result.get("result_event")) if eng.NAME == "claude" else None)
@@ -795,14 +807,14 @@ def harness_record(eng, engine_sum, result, helpers=0):
         from . import frontier
         init = result.get("init") or {}
         return {"name": "Claude Code", "version": frontier.cli_version("claude"),
-                "command": "claude -p --output-format stream-json (no saved session, no MCP, no settings files"
-                           + (f"; its Agent tool on, up to {helpers} helpers at once)" if helpers else ")"),
+                "command": "claude -p --input-format stream-json --output-format stream-json (no saved session, no MCP, "
+                           "no settings files" + (f"; its Agent tool on, up to {helpers} helpers at once)" if helpers else ")"),
                 "tools_offered": engine_sum["tools_offered"], "model_reported": init.get("model"),
                 "sign_in": "your Claude subscription (Claude Code setup-token)",
                 "turns": (result.get("result_event") or {}).get("num_turns")}
     out = {"name": "Codex CLI", "version": codex.version(),
-           "command": (f"codex exec --json (its agent tools on, up to {helpers} helpers at once)" if helpers
-                       else "codex exec --ephemeral --json"),
+           "command": ("codex app-server --stdio (" + (f"its agent tools on, up to {helpers} helpers at once)" if helpers
+                                                        else "ephemeral thread)")),
            "tools_offered": engine_sum["tools_offered"], "features_disabled": codex.disabled_features(helpers)}
     if eng.NAME == "chatgpt":
         out["sign_in"] = "your ChatGPT subscription (Codex sign-in with ChatGPT)"

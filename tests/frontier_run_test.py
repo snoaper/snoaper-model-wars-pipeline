@@ -41,7 +41,8 @@ FAKE_CLAUDE.write_text(r'''#!/usr/bin/python3 -I
 import json, os, sys
 if "--version" in sys.argv:
     print("9.9.9 (Claude Code)"); sys.exit(0)
-prompt = sys.stdin.read()
+assert sys.argv[sys.argv.index("--input-format") + 1] == "stream-json"
+prompt = json.loads(sys.stdin.readline())["message"]["content"]
 fd = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR")
 token = os.read(int(fd), 4096).decode() if fd else ""
 env_clean = not any(token and token in v for v in os.environ.values()) and "CLAUDE_CODE_OAUTH_TOKEN" not in os.environ
@@ -50,6 +51,10 @@ args = sys.argv
 model = args[args.index("--model") + 1]; effort = args[args.index("--effort") + 1]; tools = args[args.index("--tools") + 1]
 def out(ev): print(json.dumps(ev), flush=True)
 out({"type": "system", "subtype": "init", "model": model, "tools": tools.split(","), "mcp_servers": []})
+if "WAIT_FOR_NUDGE" in prompt:
+    reminder = json.loads(sys.stdin.readline())
+    assert reminder["type"] == "user" and reminder["message"]["content"] not in prompt
+    out(reminder)
 if "LIMIT" in prompt:
     out({"type": "result", "subtype": "success", "is_error": True, "result": "Claude AI usage limit reached|%d", "usage": {}})
     sys.exit(1)
@@ -73,11 +78,8 @@ out({"type": "result", "subtype": "success", "is_error": False, "num_turns": 2,
 FAKE_CLAUDE.chmod(0o755)
 
 FAKE_CODEX.parent.mkdir(parents=True)
-FAKE_CODEX.write_text(r'''#!/usr/bin/python3 -I
-import json, os, sys
-if "--version" in sys.argv:
-    print("codex-cli 0.0.0-test"); sys.exit(0)
-prompt = sys.stdin.read()
+FAKE_CODEX.write_text((ROOT / "tests" / "mock_codex.py").read_text() + r'''
+prompt = start()
 home = os.environ["CODEX_HOME"]
 cfg = open(os.path.join(home, "config.toml")).read()
 auth_path = os.path.join(home, "auth.json")
@@ -86,12 +88,10 @@ auth["last_refresh"] = "2099-01-01T00:00:00Z"
 auth["tokens"]["refresh_token"] = "rt-refreshed-" + "r" * 30
 json.dump(auth, open(auth_path, "w"))
 open("index.html", "w").write("<!doctype html><title>Fake ChatGPT build</title>")
-final = sys.argv[sys.argv.index("-o") + 1]
 ok = ('model_provider = "openai"' in cfg and 'forced_login_method = "chatgpt"' in cfg and os.environ.get("HTTPS_PROXY")
       and os.path.isfile(os.environ.get("SSL_CERT_FILE", "")) and open(os.environ["SSL_CERT_FILE"]).read(10))
-open(final, "w").write("made index.html" + (" CONFIG_OK" if ok else " CONFIG_WRONG"))
-print(json.dumps({"type": "thread.started"}), flush=True)
-print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 5000, "cached_input_tokens": 3000, "output_tokens": 700, "reasoning_output_tokens": 300}}), flush=True)
+finish("made index.html" + (" CONFIG_OK" if ok else " CONFIG_WRONG"),
+       inputTokens=5000, cachedInputTokens=3000, outputTokens=700, reasoningOutputTokens=300)
 ''')
 FAKE_CODEX.chmod(0o755)
 
@@ -157,7 +157,7 @@ gate.stop()
 sm = gate.summary()
 check("...and logs what it allowed and refused", sm["hosts_used"] == ["api.anthropic.com"]
       and "example.com:443" in sm["refused"] and len((TMP / "gate.jsonl").read_text().splitlines()) == 4, sm)
-check("a provider's reply counts as activity (the 20-minute stop)", gate.last_activity > 0)
+check("the gate records the last provider reply", gate.last_activity > 0)
 
 # ---------- reading a plan's usage limit ----------
 lim = run.plan_limit("Claude AI usage limit reached|1766190000", now=1766180000)
@@ -222,6 +222,10 @@ rec, bundle = run.run_job("claude-test-1", str(prompt("plain", "Make a page.")),
 final = (bundle / "final-message.txt").read_text()
 check("a Claude run completes and passes its checks", rec["status"] == "complete" and rec["validation"]["passed"],
       (rec["status"], rec.get("status_detail"), rec["validation"]))
+timing = rec["timing"]
+check("a responsive run records the schedule and gets no reminders",
+      (timing["nudge_limit"], timing["nudge_interval_seconds"], timing["final_nudge_grace_seconds"],
+       timing["idle_stop_seconds"], timing["nudges"]) == (4, 300, 30, 1230, []), timing)
 check("...Claude Code read its sign-in from the pipe, and it was in nobody's environment",
       "TOKEN_OK" in final and "ENV_CLEAN" in final, final)
 check("...and it was told to use the gate", "PROXY_SET" in final, final)
@@ -261,6 +265,19 @@ check("...it's in the outbox, and its sandbox is gone", bundle.parent == config.
       and not list((TMP / "runs").glob("*/workspace")), rec["purge"])
 check("...and the sign-in is in none of its files", not any(TOKEN.encode() in b for b in files_under(bundle).values()))
 check("the live figures counted each reply", rec["requests"]["count"] == 2, rec["requests"])
+
+saved_idle = config.IDLE_STOP_MIN
+try:
+    config.IDLE_STOP_MIN = 2 / 60   # exercise the actual worker with a short interval
+    nudged, folder = run.run_job("claude-test-1", str(prompt("waiting", "WAIT_FOR_NUDGE. Make a page.")),
+                                 "high", engine="claude", timeout_min=1, log=lambda m: None)
+finally:
+    config.IDLE_STOP_MIN = saved_idle
+timing = json.loads((folder / "run.json").read_text())["timing"]
+check("the delivered nudge is recorded separately from the benchmark prompt",
+      nudged["status"] == "complete" and len(timing["nudges"]) == 1 and timing["nudges"][0]["sent"]
+      and timing["nudge_text"] in (folder / "events.jsonl").read_text()
+      and timing["nudge_text"] not in (folder / "prompt.txt").read_text(), timing)
 
 rec, bundle = run.run_job("claude-test-1", str(prompt("leaky", "LEAK. Make a page.")), "high", engine="claude",
                           timeout_min=5, log=lambda m: None)

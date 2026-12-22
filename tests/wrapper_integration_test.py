@@ -29,13 +29,10 @@ from mwp import config, frontier, live, pricing, queue, run, sandbox, telemetry,
 config.save_settings({"intelligence_wrapper_on": True})   # off by default; these tests use it (see wrapper_switch_test)
 
 CLI.parent.mkdir(parents=True)
-CLI.write_text(r'''#!/usr/bin/python3 -I
-import http.client, json, os, re, sys
+CLI.write_text((ROOT / "tests" / "mock_codex.py").read_text() + r'''
+import http.client, re
 from pathlib import Path
-if "--version" in sys.argv:
-    print("codex-cli test")
-    sys.exit(0)
-assert "--ephemeral" in sys.argv
+prompt = start()
 home = Path(os.environ["CODEX_HOME"])
 cfg = (home / "config.toml").read_text()
 assert json.loads((home / "models.json").read_text())["models"][0]["context_window"] == 65536
@@ -44,7 +41,6 @@ def value(key):
 assert value("model_provider") == "mwp" and value("web_search") == "disabled"
 port = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/v1", value("base_url"))[1]
 assert port == "%PROXY_PORT%"
-prompt = sys.stdin.read()
 assert str(Path.cwd()) in prompt
 body = {"model": value("model"), "reasoning": {"effort": value("model_reasoning_effort")}, "input": prompt}
 c = http.client.HTTPConnection("127.0.0.1", int(port), timeout=5)
@@ -61,9 +57,8 @@ if reply["stage"] == "Build":
 else:
     assert 'src="main.js"' in page.read_text()
     Path("main.js").write_text("// fixed")
-Path(sys.argv[sys.argv.index("-o") + 1]).write_text(reply["stage"])
-print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": usage["input_tokens"],
-    "cached_input_tokens": usage["input_tokens_details"]["cached_tokens"], "output_tokens": usage["output_tokens"]}}))
+finish(reply["stage"], inputTokens=usage["input_tokens"], cachedInputTokens=usage["input_tokens_details"]["cached_tokens"],
+       outputTokens=usage["output_tokens"])
 '''.replace("%PROXY_PORT%", str(config.PROXY_PORT)))
 CLI.chmod(0o755)
 

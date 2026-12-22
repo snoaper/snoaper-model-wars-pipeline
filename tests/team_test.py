@@ -156,6 +156,18 @@ rec, bundle, said = go("chatgpt", "codex-compact", "TEAM COMPACT Make a world.",
 check("a reply that shortened the lead's conversation counts, though Codex's own total leaves it out",
       rec["validation"]["passed"] and rec["tokens"]["input"] == want["input"] + 9000 and rec["team"]["compactions"] == 1
       and rec["tokens"]["output"] == want["output"] + 900 and rec["token_cross_check"]["matches"], (rec["tokens"], rec["validation"]))
+idle, config.IDLE_STOP_MIN = config.IDLE_STOP_MIN, 0.24   # a reminder after 3.6 quiet seconds
+rec, bundle, said = go("chatgpt", "codex-quiet-lead", "TEAM QUIETLEAD Make a world.", helpers=6)
+check("while only a helper is at work, the run isn't quiet", rec["status"] == "complete" and rec["timing"]["nudges"] == []
+      and rec["timing"]["elapsed_seconds"] > 9, (rec["status"], rec["timing"]))
+config.IDLE_STOP_MIN = idle
+check("...and what the lead did with its helpers is in the events", '"sub_agent_activity"' in (bundle / "events.jsonl").read_text()
+      and '"agentPath": "/root/world"' in (bundle / "events.jsonl").read_text())
+config.EXIT_WAIT_S, wait = 1, config.EXIT_WAIT_S
+rec, bundle, said = go("chatgpt", "codex-hangs", "TEAM HANGS Make a world.", helpers=6)
+check("a Codex that doesn't close when its turn is over has still finished", rec["status"] == "complete"
+      and rec["validation"]["passed"] and rec["timing"]["elapsed_seconds"] < 10, (rec["status"], rec["timing"], rec["validation"]))
+config.EXIT_WAIT_S = wait
 rec, bundle, said = go("chatgpt", "codex-alone", "Make a page.", helpers=6)
 check("a model that starts no helpers has a team of one", rec["team"]["helpers_started"] == 0
       and rec["validation"]["passed"] is False, rec["validation"])   # the stand-in kept no records: nothing to count
@@ -193,6 +205,16 @@ check("a model that has answered isn't failed for a server it left running", rec
       and rec["timing"]["elapsed_seconds"] < 5 and time.time() - t0 < 60, (rec["status"], rec["timing"]))
 check("...and the server is stopped with the run", any("sleep 300" in x for x in rec.get("leftovers_stopped") or []),
       rec.get("leftovers_stopped"))
+config.IDLE_STOP_MIN = 0.1   # a reminder every 1.5 quiet seconds, stopped after 6
+rec, bundle, said = go("claude", "claude-keeps-server", "LINGER Make a page.", effort="high")
+tm = rec["timing"]
+check("...nor kept open by its own answers when it's reminded of it", rec["status"] == "complete" and rec["validation"]["passed"]
+      and tm["elapsed_seconds"] < 3 and 2 <= len(tm["nudges"]) <= 4 and all(n["about"] for n in tm["nudges"])
+      and "still running in the background" in tm["leftover_nudge_text"] and "nudge_text" not in tm, (rec["status"], tm))
+rec, bundle, said = go("claude", "claude-stops-server", "LINGER STOPS Make a page.", effort="high")
+check("...and if it stops it then, the run is over at once", rec["status"] == "complete" and len(rec["timing"]["nudges"]) == 1
+      and "told: You have given your final answer" in (bundle / "final-message.txt").read_text(), (rec["status"], rec["timing"]))
+config.IDLE_STOP_MIN = idle
 other = subprocess.Popen(["/bin/sleep", "300"], cwd=str(TMP))
 check("...but nothing outside the run is", sandbox.stop_leftovers(TMP / "runs" / "nothing-here") == [] and other.poll() is None)
 other.kill()
@@ -200,7 +222,7 @@ other.kill()
 # ---------- any other round ----------
 rec, bundle, said = go("chatgpt", "codex-plain", "Make a page.", effort="high")
 check("a round without conditions keeps Codex as it was", said.get("ephemeral") is True and said["agents"] == "enabled = false"
-      and said["v2"].startswith("false") and rec["harness"]["command"] == "codex exec --ephemeral --json"
+      and said["v2"].startswith("false") and rec["harness"]["command"] == "codex app-server --stdio (ephemeral thread)"
       and "team" not in rec and "round_conditions" not in rec and rec["token_cross_check"] is None, said)
 rec, bundle, said = go("claude", "claude-plain", "Make a page.", effort="high")
 check("...and Claude Code", "Agent" not in said["tools"].split(",") and said["env"] == {} and "--forward-subagent-text" not in said["args"]

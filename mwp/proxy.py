@@ -70,7 +70,7 @@ class EngineProxy:
         self.records = []
         self.rejected = []
         self._first_saved = False
-        self.last_activity = time.time()  # last request or streamed byte, for the runner's no-activity stop
+        self.last_activity = time.time()  # last streamed model output, excluding requests and keepalives
         self._active = []  # requests streaming now, for the dashboard's live token count and speed
         self._lock = threading.Lock()
         self._server = None
@@ -114,7 +114,6 @@ class EngineProxy:
                     if engine_side:
                         return self._reject(403, f"tools the engine would run outside the sandbox aren't allowed: {engine_side}")
                 rec = {"t_start": time.time(), "method": self.command, "path": path}
-                proxy.last_activity = rec["t_start"]
                 if parsed is not None:
                     rec.update({
                         "model": parsed.get("model"),
@@ -162,9 +161,10 @@ class EngineProxy:
                         if not c:
                             break
                         chunks.append(c)
-                        now = proxy.last_activity = time.time()
+                        now = time.time()
                         n = c.count(b'.delta"')  # one streamed piece of text, reasoning or tool arguments
                         if n:
+                            proxy.last_activity = now
                             rec["deltas"] += n
                             rec.setdefault("t_first_delta", now)
                             rec["t_last_delta"] = now
