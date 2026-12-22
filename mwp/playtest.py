@@ -308,11 +308,13 @@ def note(players_file=None):
             "picture, every error and failed request, and how much each frame draws; "
             "`playtest look --players 2 --keys \"KeyW 2s, Space\" --film 4` opens it for two players, plays those keys and "
             f"films it.{rooms} For tests of your own, `require(\"playtest\").open()` gives a Node script the same browser, "
-            "with a Playwright page for each player. `playtest help` is the guide. Pictures go to $TMPDIR/shots, outside your "
-            "workspace: open them and look. The browser draws without a GPU, so a rich scene runs far slower in it than on a "
-            "player's Mac: judge the looks, the controls and the faults here, and judge how heavy the build is by its "
-            "drawing numbers, not its frame rate. At most two browsers can be open at once in this run; a third waits its "
-            "turn. When you have finished, run `playtest stop` and stop any server you started yourself.")
+            "with a Playwright page for each player. `playtest help` is the guide. Pictures go to $TMPDIR/shots: view them "
+            "with your image tool, because the shell's `open` command can't show anything here. $TMPDIR is part of your run "
+            "but isn't published with your build, so keep test scripts there too. The browser draws without a GPU, so a rich "
+            "scene runs far slower in it than on a player's Mac: judge the looks, the controls and the faults here, and judge "
+            "how heavy the build is by its drawing numbers, not its frame rate. At most two browsers can be open at once in "
+            "this run; a third waits its turn. When you have finished, run `playtest stop` and stop any server you started "
+            "yourself.")
 
 
 def selftest(run_dir, ports=None, timeout_s=60):

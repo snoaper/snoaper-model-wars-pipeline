@@ -216,12 +216,14 @@ check("node, playtest and Blender's command work side by side", p.stdout.splitli
 note = playtest.note()
 check("the note is one short paragraph", "\n" not in note and len(note) < 1400, len(note))
 for what, words in (("the command", "playtest look"), ("the guide", "playtest help"), ("scripts", 'require("playtest")'),
-                    ("where pictures go", "$TMPDIR/shots"), ("no GPU", "without a GPU"), ("the drawing numbers", "drawing numbers"),
+                    ("where pictures go", "$TMPDIR/shots"), ("how to see one", "view them with your image tool"),
+                    ("no GPU", "without a GPU"), ("the drawing numbers", "drawing numbers"),
                     ("two at once", "At most two browsers"), ("tidying up", "playtest stop")):
     check(f"...that covers {what}", words in note)
+check("...and names no harness's own tool", not any(w in note for w in ("view_image", "Read", "Codex", "Claude")))
 check("...and names the players' file when there is one", "rooms.js" in playtest.note("rooms.js") and "rooms.js" not in note)
 guide = (playtest.KIT / "README.md").read_text().splitlines()
-check("the guide is short", len(guide) <= 80, len(guide))
+check("the guide is short, and says how to see a picture", len(guide) <= 80 and "image tool" in " ".join(guide), len(guide))
 
 # ---------- the kit, with the installed Node ----------
 
@@ -283,7 +285,7 @@ def answer(rd, name, text):
 def processes(rd):
     """What's still going for this run: its server, its scripts and its browsers."""
     out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
-    return [line.strip()[:200] for line in out.splitlines() if f"{rd}/" in line]
+    return [line.strip() for line in out.splitlines() if f"{rd}/" in line]
 
 
 def gone(rd, what="", seconds=10):
@@ -496,6 +498,16 @@ const { open } = require("playtest");
   await game.close();
 })().catch((e) => { console.log(JSON.stringify(e.message)); process.exit(1); });
 """
+FORGETFUL = r"""
+const { open } = require("playtest");
+(async () => {
+  const game = await open({ size: "320x180", limit: 60 });
+  const [page] = game.pages;
+  await page.evaluate(() => { setTimeout(() => console.log("at last"), 4500); });
+  await new Promise((done) => { const heard = (m) => { if (m.text() === "at last") { page.off("console", heard); done(); } }; page.on("console", heard); });
+  console.log("heard it");
+})();
+"""
 
 if not have_browser:
     skipped.append("the browser")
@@ -516,6 +528,9 @@ else:
     took = time.time() - t0
     check(f"playtest look photographs and films two players ({took:.1f} s)", code == 0 and "no problems" in out and "met Player" in out
           and files(rd / "tmp" / "shots") == ["look-1-film-p1.jpg", "look-1-film-p2.jpg", "look-1-p1.png", "look-1-p2.png"], out)
+    at = [i for i, line in enumerate(out.splitlines()) if "view these pictures with your image tool" in line]
+    check("...and says beside their paths how to see them, once", len(at) == 1
+          and out.splitlines()[at[0] + 1].startswith("player 1: ") and out.splitlines()[at[0] + 1].endswith("look-1-p1.png"), out)
     check("...and leaves nothing in the workspace", files(rd / "workspace") == ["faults.html", "index.html"], files(rd / "workspace"))
     out, code = in_run(rd, "playtest look faults.html --size 320x180 --wait 0.3")
     check("a page's faults are listed, and the exit code is 1", code == 1 and "5 problems:" in out and "console error: an error 5" in out
@@ -525,6 +540,9 @@ else:
     check("a page that isn't there is said to be missing", code == 2 and "no page called nowhere.html" in out, out)
     got = answer(rd, "late.cjs", LATE)
     check("a script can bring in a late player, and no page is ever hidden", got == [2, 3, [False] * 3, []], got)
+    out, code = in_run(rd, script(rd, "forgetful.cjs", FORGETFUL))
+    check("a script may wait for a page as long as it likes, and one that ends without close() still ends", out.splitlines() == [
+        "heard it", "playtest: the script has ended without close(), so its browser is closed now."] and code == 0, out)
 
     look = Started(rd, "playtest look --size 320x180 --wait 60")
     look.says()   # its address, once the page is open
