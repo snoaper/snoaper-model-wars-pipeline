@@ -10,7 +10,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
-from . import blender, config
+from . import blender, config, playtest
 
 SYSTEM_READ_ROOTS = [
     "/System",
@@ -47,13 +47,15 @@ def _q(p):
     return '"' + str(p).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def profile(run_dir, harness=()):
+def profile(run_dir, harness=(), browser=False):
     """harness: more programs the run may read and run, besides Codex (Claude Code, for a Claude run). Blender, when
-    installed, is added too, with its run guard (read only)."""
+    installed, is added too, with its run guard (read only). browser: the play-testing browser as well (playtest.py):
+    its folders, and the three rules it can't start without."""
     run_dir = os.path.realpath(run_dir)
     codex = os.path.realpath(config.CODEX_APP)
     blender_apps, blender_reads = blender.read_roots()
-    extra = [os.path.realpath(h) for h in list(harness) + blender_apps]
+    browser_apps = playtest.app_roots() if browser else []
+    extra = [os.path.realpath(h) for h in list(harness) + blender_apps + browser_apps]
     read_only = [os.path.realpath(p) for p in blender_reads]
     reads = "\n".join(f"  (subpath {_q(p)})" for p in SYSTEM_READ_ROOTS + extra + read_only)
     ancestors = "\n".join(f"  (path-ancestors {_q(p)})" for p in SYSTEM_READ_ROOTS + extra + read_only)
@@ -119,18 +121,18 @@ def profile(run_dir, harness=()):
 {dev_ports})
 (allow network-bind (local ip "localhost:*"))
 (allow network-inbound (local ip "localhost:*"))
-"""
+""" + (playtest.SANDBOX_RULES if browser else "")
 
 
-def write_profile(run_dir, harness=()):
+def write_profile(run_dir, harness=(), browser=False):
     path = Path(run_dir) / "sandbox.sb"
-    path.write_text(profile(run_dir, harness))
+    path.write_text(profile(run_dir, harness, browser=browser))
     return path
 
 
 def _tools_path(run_dir):
-    """The run's PATH after the system folders: Codex's tools, then the run's own tools (blender)."""
-    extra = blender.tools_path(run_dir)
+    """The run's PATH after the system folders: Codex's tools, then the run's own tools (blender, playtest, node)."""
+    extra = blender.tools_path(run_dir) or playtest.tools_path(run_dir)
     return f"{config.CODEX_TOOLS_PATH}:{extra}" if extra else f"{config.CODEX_TOOLS_PATH}"
 
 
