@@ -115,7 +115,8 @@ room.on("message", (m, p) => {
 - **Effects** (a shot, a wave) are messages: `room.send({ boom: [x, z] })`. Play it on your own page too, since you don't
   get your own. Late joiners never hear of it, so what they must know belongs in the world.
 - **People come and go.** Each frame, make a figure for everyone in `room.players` who has none, and remove the others.
-  A player who drops out is back with the same id, so don't delete their score on "leave".
+  Choose its colour by the player's id, not their place in the list, which shifts when somebody leaves. A player who
+  drops out is back with the same id, so don't delete their score on "leave".
 - **Most people arrive alone**, and the world must be worth playing for one. Fill the empty places with characters
   played by the computer, run by the host like the ball, and take one away for each player who joins.
 - **Names and messages come from strangers.** Show them with `textContent` or on a canvas, never as HTML, and check
