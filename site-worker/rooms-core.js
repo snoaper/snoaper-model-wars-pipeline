@@ -300,7 +300,8 @@ function validKey(key) {
 
 // A player as everyone is told about them.
 function described(player) {
-  return "{\"id\":" + JSON.stringify(player.id) + ",\"name\":" + JSON.stringify(player.name) + ",\"s\":" + player.state + "}";
+  return "{\"id\":" + JSON.stringify(player.id) + ",\"name\":" + JSON.stringify(player.name) +
+    ",\"s\":" + player.state + "}";
 }
 
 // A token bucket: it holds up to LIMITS.burst messages and fills at LIMITS.perSecond.
