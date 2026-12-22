@@ -8,19 +8,22 @@
 //   From a player   state {s}       their state, replacing the last one
 //                   msg {m, to?}    an event for everyone else, or only for the player whose id is in to
 //                   world {w}       top-level keys to merge into the shared world; null deletes a key
+//                   away {away}     true when their page is hidden, false when it's back
 //                   ping {c}        asks for the room's clock
 //   To a player     welcome {you, host, players: [{id, name, s}], world, now, max}    first, once they're in
 //                   join {p: {id, name, s}}, leave {id}, host {id}, state {id, s}, msg {from, m}, world {from, w}
 //                   pong {c, now}, full {}, error {why}    (error: over a limit, so the message was dropped)
 //
-// - The host is the player who has been there longest. Players are listed in the order they came.
+// - The host is the player who has been there longest. A browser stops a hidden page's drawing, and a phone stops the
+//   page altogether, so a host who has gone away or silent would leave the shared things standing still: the role moves
+//   on to the longest there of those who are looking, and stays with them. Players are listed in the order they came.
 // - s is null until a player has sent a state.
 // - A world change goes to everyone, its sender included. All the copies then make the same changes in the same order,
 //   so two players changing one key at the same moment still end up agreeing.
 // - When the host goes, host is sent before leave, so whoever clears up after them already knows it's their job.
 // - An empty room forgets everything.
 //
-// The room closes a connection with 4001 (full), 4002 (idle), 4003 (connected too long) or 4008 (flooding).
+// The room closes a connection with 4001 (full), 4002 (idle or away), 4003 (connected too long) or 4008 (flooding).
 //
 // Whatever a player sends comes from a stranger. It's measured, parsed and written out again before anyone else gets
 // it, and nothing in it can throw, grow the room past the limits below, or reach another room.
@@ -41,12 +44,19 @@ export const CODE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 // A dropped message still costs its delivery, so a connection that has had this many dropped is closed.
 const FLOOD = 5000;
+// A host not heard from for this long is passed over: three of the client's pings missed.
+const SILENT_MS = 45000;
+// How long a hidden page keeps its place while others are looking at theirs, and while nobody is. The second is longer
+// so that someone who has gone to send a friend the link is still there, with their world, when the friend comes.
+const AWAY_MS = 60000;
+const AWAY_ALONE_MS = 600000;
 
 export class RoomCore {
   #send;
   #close;
   #now;
-  #players = new Map();   // id -> player, in the order they came, so the first is the host
+  #players = new Map();   // id -> player, in the order they came
+  #host = null;           // the host's id
   #world = new Map();     // key -> { name, text, size }: the key and its value, both as JSON
   #worldSize = 0;
   #max = LIMITS.players;
@@ -76,7 +86,7 @@ export class RoomCore {
 
   // Lets a player in and tells everyone. False when the room is full: they've been told, and closed.
   // An id that's already here is the same page back before its old connection was missed. It carries on as the same
-  // player, in the same place in the line for host, and the others see nothing.
+  // player, host or not, and the others see nothing.
   join(id, { name, max, key } = {}) {
     const now = this.#now();
     let player = this.#players.get(id);
@@ -95,17 +105,21 @@ export class RoomCore {
     player.key = validKey(key) ? key : null;
     player.since = now;             // when this connection began
     player.heard = now;             // when it last sent anything
+    player.away = null;             // when their page was hidden, if it is
     player.tokens = LIMITS.burst;   // messages it may send now
     player.filled = now;            // when tokens was worked out
     player.dropped = 0;
     player.told = new Map();        // why a message was dropped -> when they were last told
-    this.#tell(id, "{\"t\":\"welcome\",\"you\":" + JSON.stringify(id) + ",\"host\":" + JSON.stringify(this.#host()) +
+    const handedOver = this.#settleHost(now);
+    this.#tell(id, "{\"t\":\"welcome\",\"you\":" + JSON.stringify(id) + ",\"host\":" + JSON.stringify(this.#host) +
       ",\"players\":[" + Array.from(this.#players.values(), described).join(",") + "],\"world\":{" +
       Array.from(this.#world.values(), function (e) { return e.name + ":" + e.text; }).join(",") +
       "},\"now\":" + JSON.stringify(now) + ",\"max\":" + this.#max + "}");
     // Sending can end with the player gone again, and then nobody should hear that they came.
-    if (!back && this.#players.get(id) === player) this.#tellAll("{\"t\":\"join\",\"p\":" + described(player) + "}", id);
-    return this.#players.get(id) === player;
+    if (this.#players.get(id) !== player) return false;
+    if (!back) this.#tellAll("{\"t\":\"join\",\"p\":" + described(player) + "}", id);
+    if (handedOver) this.#tellHost(id);
+    return true;
   }
 
   // One message from a player. Text is all that counts; anything else is ignored, but still uses up their allowance.
@@ -134,25 +148,29 @@ export class RoomCore {
 
   // Their connection has closed. Safe to call again, or for someone who was never in.
   leave(id) {
-    const wasHost = this.#host() === id;
     if (!this.#players.delete(id)) return;
     if (this.#players.size === 0) {
+      this.#host = null;
       this.#world.clear();
       this.#worldSize = 0;
       return;
     }
-    if (wasHost) this.#tellAll("{\"t\":\"host\",\"id\":" + JSON.stringify(this.#host()) + "}");
+    if (this.#settleHost(this.#now())) this.#tellHost();
     this.#tellAll("{\"t\":\"leave\",\"id\":" + JSON.stringify(id) + "}");
   }
 
-  // Call this about every 30 seconds. It closes connections that have gone quiet or have been open too long, and the
-  // player is out at once: a dead connection may never report that it closed.
+  // Call this about every 30 seconds. It closes connections that have gone quiet, been hidden or been open too long,
+  // and the player is out at once: a dead connection may never report that it closed.
   tick() {
     const now = this.#now();
-    for (const player of Array.from(this.#players.values())) {
+    const players = Array.from(this.#players.values());
+    const awayMs = players.some(function (p) { return p.away === null; }) ? AWAY_MS : AWAY_ALONE_MS;
+    for (const player of players) {
       if (now - player.heard >= LIMITS.idleMs) this.#drop(player, 4002, "idle");
+      else if (player.away !== null && now - player.away >= awayMs) this.#drop(player, 4002, "away");
       else if (now - player.since >= LIMITS.sessionMs) this.#drop(player, 4003, "connected too long");
     }
+    if (this.#players.size && this.#settleHost(now)) this.#tellHost();
   }
 
   #read(player, data, now) {
@@ -171,6 +189,10 @@ export class RoomCore {
       else if (this.#players.has(data.to)) this.#tell(data.to, text);
     } else if (data.t === "world") {
       this.#merge(player, data.w, now);
+    } else if (data.t === "away") {
+      if (data.away !== true) player.away = null;
+      else if (player.away === null) player.away = now;
+      if (this.#settleHost(now)) this.#tellHost();
     } else if (data.t === "ping") {
       this.#tell(player.id, JSON.stringify({ t: "pong", c: typeof data.c === "number" ? data.c : null, now: now }));
     }
@@ -204,9 +226,21 @@ export class RoomCore {
       changes.map(function (c) { return c.json; }).join(",") + "}}");
   }
 
-  #host() {
-    for (const id of this.#players.keys()) return id;
-    return null;
+  // Works out who the host is, and says whether that changed. The host keeps the role while they're here. Otherwise it
+  // goes to whoever has been here longest of those who are; if nobody is, it stays where it was, or goes to the first.
+  #settleHost(now) {
+    const players = Array.from(this.#players.values());
+    const here = function (p) { return p.away === null && now - p.heard < SILENT_MS; };
+    const host = this.#players.get(this.#host);
+    if (host && here(host)) return false;
+    const next = players.find(here) || host || players[0];
+    if (next === host) return false;
+    this.#host = next.id;
+    return true;
+  }
+
+  #tellHost(except) {
+    this.#tellAll("{\"t\":\"host\",\"id\":" + JSON.stringify(this.#host) + "}", except);
   }
 
   // One player's connection failing is that player's problem: the rest still get theirs.

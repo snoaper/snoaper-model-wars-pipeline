@@ -157,6 +157,83 @@ check("a message from someone who has left goes nowhere", () => {
   return same(kinds(t.read("p1")), "join") && same(t.read("late")[0].world, {});
 });
 
+// ---------- a host who isn't looking ----------
+
+check("a host whose page is hidden hands over at once, and doesn't take the role back", () => {
+  const t = full(3);
+  t.send("p1", { t: "away", away: true });
+  const moved = [{ t: "host", id: "p2" }];
+  if (!same(t.read("p1"), moved) || !same(t.read("p2"), moved) || !same(t.read("p3"), moved)) return false;
+  t.send("p1", { t: "away", away: false });
+  t.send("p3", { t: "away", away: true });
+  return same(t.read("p2"), [], "nothing changes when they're back, or when someone else hides") && same(t.core.size, 3);
+});
+check("a hidden page still gets everything", () => {
+  const t = full(2);
+  t.send("p1", { t: "away", away: true });
+  t.clear();
+  t.send("p2", { t: "state", s: 1 });
+  t.send("p2", { t: "msg", m: 2, to: "p1" });
+  t.send("p2", { t: "world", w: { a: 3 } });
+  return same(kinds(t.read("p1")), "state msg world");
+});
+check("a host on their own stays the host while hidden, and whoever comes next takes over, world and all", () => {
+  const t = full(1);
+  t.send("p1", { t: "world", w: { tower: 7 } });
+  t.send("p1", { t: "away", away: true });
+  if (!same(kinds(t.read("p1")), "world")) return false;
+  t.join("friend");
+  const w = t.read("friend");
+  return same(kinds(w), "welcome") && same([w[0].host, w[0].world], ["friend", { tower: 7 }])
+    && same(t.read("p1"), [{ t: "join", p: { id: "friend", name: "friend", s: null } }, { t: "host", id: "friend" }]);
+});
+check("when everybody is hidden the role stays put, and the first one back gets it", () => {
+  const t = full(3);
+  for (const id of ["p2", "p3", "p1"]) t.send(id, { t: "away", away: true });
+  if (!same(t.read("p2"), [])) return false;
+  t.send("p3", { t: "away", away: false });
+  return same(t.read("p1"), [{ t: "host", id: "p3" }]);
+});
+check("a host who goes silent for 45 seconds is passed over at the next tick", () => {
+  const t = full(2);
+  t.time += 44000;
+  t.send("p2", { t: "ping", c: 1 });
+  t.clear();
+  t.core.tick();
+  if (!same(t.read("p2"), [])) return false;
+  t.time += 1000;
+  t.core.tick();
+  if (!same(t.read("p2"), [{ t: "host", id: "p2" }]) || !same(t.core.size, 2)) return false;
+  t.send("p1", { t: "ping", c: 1 });
+  t.core.tick();
+  return same(kinds(t.read("p1")), "host pong", "back, but not the host");
+});
+check("pings are enough to stay the host", () => {
+  const t = full(2);
+  for (let i = 0; i < 40; i++) { t.time += 15000; for (const id of ["p1", "p2"]) t.send(id, { t: "ping", c: i }); t.core.tick(); }
+  return same(kinds(t.read("p2")).indexOf("host"), -1);
+});
+check("a hidden page gives up its place after a minute when others are looking, and after ten when nobody is", () => {
+  const hide = (n, ms) => {
+    const t = full(2);
+    for (let i = 1; i <= n; i++) t.send("p" + i, { t: "away", away: true });
+    for (let at = 0; at < ms; at += 10000) {
+      t.time += 10000;
+      for (const id of ["p1", "p2"]) t.send(id, { t: "ping", c: 1 });
+      if (at % 60000 === 0) t.send("p1", { t: "away", away: true });   // saying it again doesn't start it again
+      t.core.tick();
+    }
+    return [t.core.size, t.closed];
+  };
+  return same(hide(1, 50000), [2, {}]) && same(hide(1, 60000), [1, { p1: [4002, "away"] }])
+    && same(hide(2, 590000), [2, {}]) && same(hide(2, 600000), [0, { p1: [4002, "away"], p2: [4002, "away"] }]);
+});
+check("only the word true means away", () => {
+  const t = full(2);
+  for (const away of [undefined, null, 0, 1, "true", {}, []]) t.send("p1", { t: "away", away: away });
+  return same(t.read("p2"), []);
+});
+
 // ---------- the same page coming back ----------
 
 check("a key gives the same id every time, in any room, and different keys different ids", () => {
@@ -200,6 +277,14 @@ check("...even when they were the only one there, so the world is kept", () => {
   t.core.join("ada", { name: "Ada", max: 5, key: "ada's page, 1234" });
   const w = t.read("ada")[0];
   return same([w.world, w.max], [{ score: 1 }, 3]);
+});
+check("a hidden page that connects again is there again", () => {
+  const t = table();
+  t.core.join("ada", { name: "Ada", key: "ada's page, 1234" });
+  t.send("ada", { t: "away", away: true });
+  t.core.join("ada", { name: "Ada", key: "ada's page, 1234" });
+  t.join("bo");
+  return same(t.read("bo")[0].host, "ada");
 });
 
 // ---------- messages ----------
@@ -511,24 +596,32 @@ check("a close that reports back at once, as some servers do, counts once", () =
     close: function (id) { t.core.leave(id); }, now: function () { return t.time; },
   });
   t.core.join("a", {});
-  t.time += 200000;
   t.core.join("b", {});
+  t.time += 299000;
+  t.send("b", { t: "ping", c: 1 });
   t.clear();
-  t.time += 100000;
+  t.time += 1000;
   t.core.tick();
   return same(t.read("b"), [{ t: "host", id: "b" }, { t: "leave", id: "a" }]);
 });
 
 // ---------- a room under random fire ----------
 
-check("20,000 random messages: every copy of the world matches the room's, and nothing throws", () => {
+check("20,000 random messages: everyone agrees on the world, who is here and who the host is, and nothing throws", () => {
   const t = table();
   let seed = 7;
   const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
-  const worlds = {};
+  const worlds = {}, hosts = {}, here = {}, seen = { host: 0, leave: 0, join: 0 };
   const apply = (id) => {
     for (const m of t.read(id)) {
-      if (m.t === "welcome") worlds[id] = m.world;
+      if (m.t in seen) seen[m.t] += 1;
+      if (m.t === "welcome") { worlds[id] = m.world; hosts[id] = m.host; here[id] = m.players.map((p) => p.id); }
+      if (m.t === "host") {
+        if (!here[id].includes(m.id)) throw new Error("a host nobody was told about");
+        hosts[id] = m.id;
+      }
+      if (m.t === "join") here[id].push(m.p.id);
+      if (m.t === "leave") here[id] = here[id].filter((p) => p !== m.id);
       if (m.t === "world") for (const k of Object.keys(m.w)) { if (m.w[k] === null) delete worlds[id][k]; else worlds[id][k] = m.w[k]; }
     }
   };
@@ -540,17 +633,20 @@ check("20,000 random messages: every copy of the world matches the room's, and n
     if (what === 0) t.join(id);
     else if (what === 1) t.core.leave(id);
     else if (what === 2) t.core.tick();
+    else if (what === 17) t.send(id, { t: "away", away: rnd(2) === 0 });
     else if (what < 5) t.core.receive(id, "{\"t\":\"world\",\"w\":{\"k" + rnd(40) + "\":" + "[".repeat(rnd(4)) + "}}");
     else if (what < 16) t.send(id, { t: "world", w: { ["k" + rnd(40)]: values[rnd(7)], ["k" + rnd(40)]: values[rnd(7)] } });
     else t.send(id, { t: ["state", "msg", "ping", "nope"][rnd(4)], s: values[rnd(7)], m: values[rnd(7)], to: rnd(2) ? "p" + rnd(10) : undefined });
     for (let p = 0; p < 10; p++) apply("p" + p);
   }
-  t.time += 60000;
-  while (t.core.size >= 8) for (let p = 0; p < 10 && t.core.size >= 8; p++) t.core.leave("p" + p);
+  for (let p = 0; p < 10 && t.core.size >= 8; p++) t.core.leave("p" + p);
   t.core.join("probe", {});
+  for (let p = 0; p < 10; p++) apply("p" + p);
   const w = t.read("probe")[0];
+  const others = w.players.map((p) => p.id).filter((id) => id !== "probe");
   const sorted = (o) => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
-  return w.players.length > 1 && w.players.every((p) => p.id === "probe" || same(sorted(worlds[p.id]), sorted(w.world), p.id));
+  return others.length > 1 && seen.host > 50 && seen.leave > 50 && others.every((id) => same(sorted(worlds[id]), sorted(w.world), id)
+    && same(hosts[id], w.host, id) && same(here[id], w.players.map((p) => p.id), id));
 });
 
 print("\n" + passed + " passed, " + failed + " failed");
