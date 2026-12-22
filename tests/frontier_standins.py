@@ -1,7 +1,8 @@
 """Stand-in Codex and Claude Code programs, for the tests of rounds with a team (team_test.py) and of two frontier runs
 at once (beside_test.py). They run inside the real sandbox with the system's python3, and do what the task's words say:
 TEAM (lead a team), SLOW n (take n seconds), SERVER (leave one running), LINGER (Claude Code waiting for a server),
-MISMATCH and OTHERMODEL (a team whose record is wrong), PORTS (try both runs' localhost ports).
+MISMATCH and OTHERMODEL (a team whose record is wrong), PORTS (try both runs' localhost ports), LOOK (play its page in
+the run's own browser, two players at once, as a model would).
 
 Run as a program it is the pipeline itself with the same stand-ins: the second run's own process."""
 import json
@@ -31,6 +32,9 @@ def may_serve(port):
 def facts(prompt, **more):
     out = dict(more, started=T0, ended=time.time(), workspace=os.getcwd())
     if "PORTS" in prompt: out["ports"] = {p: may_serve(p) for p in (3000, 3001, 8888, 8889, 9123)}
+    if "LOOK" in prompt:
+        p = subprocess.run(["/bin/zsh", "-lc", "playtest look --players 2 --wait 1 && playtest serve"], capture_output=True, text=True, timeout=100)
+        out["look"] = {"code": p.returncode, "said": p.stdout + p.stderr}
     return json.dumps(out)
 T0 = time.time()
 '''
@@ -149,7 +153,9 @@ def prepare(name):
         path.write_text(text)
         path.chmod(0o755)
     os.environ.update({"MWP_DATA": str(data), "MWP_RUN_ROOT": str(tmp / "runs"), "MWP_PROXY_PORT": str(free_port()),
-                       "MWP_CODEX": str(codex), "MWP_BESIDE_LOOK_S": "0.5"})
+                       "MWP_CODEX": str(codex), "MWP_BESIDE_LOOK_S": "0.5",
+                       # the play-testing browser is the real one, where it's installed
+                       "MWP_PLAYTEST_ROOT": os.environ.get("MWP_PLAYTEST_ROOT") or str(ROOT / "data" / "engines" / "playtest")})
     (data / "settings.json").write_text(json.dumps({"claude_code": str(claude), "only_when_quiet": False}))
     (data / "openrouter-models.json").write_text(json.dumps({"data": [
         {"id": "anthropic/claude-test-1", "name": "Anthropic: Claude Test 1", "created": NOW - 86400, "context_length": 200000,

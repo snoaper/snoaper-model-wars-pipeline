@@ -15,7 +15,7 @@ from pathlib import Path
 import frontier_standins as standins
 
 TMP = standins.prepare("beside")
-from mwp import config, dashboard, live, queue, rounds, run, slots, usage, worker  # noqa: E402
+from mwp import config, dashboard, live, playtest, queue, rounds, run, slots, usage, worker  # noqa: E402
 standins.patch()
 worker.beside_command = lambda job_id: [sys.executable, standins.__file__, "beside", "--job", str(job_id)]
 
@@ -119,6 +119,22 @@ a, b = add("chatgpt", "SLOW 3", **TWO), add("chatgpt", "SLOW 1", **TWO)
 s, lines = work()
 check("two models on one account take turns", s["outcomes"] == {a: "done", b: "done"} and overlap(built(a), built(b)) <= 0,
       (s["outcomes"], overlap(built(a), built(b))))
+
+# ---------- each with a browser to play its build in ----------
+if playtest.ready()[0]:
+    a, b = add("claude", "SLOW 5 LOOK", browser=True, **TWO), add("chatgpt", "SLOW 1 LOOK", browser=True, **TWO)
+    s, lines = work()
+    A, B = built(a), built(b)
+    check("two runs play their builds at once, each in its own browser, with two players in a room",
+          s["outcomes"] == {a: "done", b: "done"} and overlap(A, B) > 1 and A["look"]["code"] == B["look"]["code"] == 0,
+          (s["outcomes"], A.get("look"), B.get("look")))
+    check("...on servers of their own", f"localhost:{config.DEV_PORTS[0]}/build/" in A["look"]["said"]
+          and f"localhost:{config.DEV_PORTS[0] + 1}/build/" in B["look"]["said"], (A["look"]["said"], B["look"]["said"]))
+    check("...the records say which browser it was, and that what they left running was stopped",
+          all(r["record"]["browser"]["selftest_passed"] and r["record"]["browser"]["browser"] and r["record"]["leftovers_stopped"]
+              for r in (A, B)), (A["record"].get("browser"), A["record"].get("leftovers_stopped")))
+else:
+    print("skipped: two runs with a browser each (" + playtest.ready()[1] + ")")
 
 # ---------- stop after this run ----------
 a, b, c = add("claude", "SLOW 6", **TWO), add("chatgpt", "SLOW 9", **TWO), add("claude", "SLOW 1", **TWO)
