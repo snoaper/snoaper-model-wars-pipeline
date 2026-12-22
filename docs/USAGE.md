@@ -276,7 +276,19 @@ Pipeline tests (prompts marked `kind: test`) go to `data/test-runs/`. Completed 
 `data/wrapped-runs/`. Neither is uploaded. Runs that didn't complete go to `data/not-sent/`, also never uploaded.
 With publishing enabled the worker uploads eligible bundles in `data/outbox/` and deletes them once checked.
 
-`mw run`, `mw escapetest`, `mw selftest` and the worker share one lock, so two runs never overlap: a second one is refused while another is in progress.
+`mw run`, `mw escapetest`, `mw selftest` and the worker share one lock, so two runs never overlap: a second one is refused while another is in progress. The one exception is a round that allows [two builds at once](#two-builds-at-once).
+
+### A round with conditions of its own
+
+A round on the site can ask for its own run conditions beside its prompt (`run` in the catalog, copied into the prompt file by `mw prompts sync`): a team of agents, a shorter time limit, a browser to play the build in, and two builds at once. Every model that runs the round gets the same ones, and every other round runs as before. [WORLDS.md](WORLDS.md) lists them and says how to write such a round.
+
+With a **team**, the model can start helper agents while it works:
+- Up to the round's number work at the same time, and more can start as others finish. A helper can start helpers of its own, but no deeper. They're all the same model at the same effort, inside the same sandbox.
+- The run's tokens and cost cover every agent. For Codex they're added up from the session files Codex keeps in the run's folder, and checked against the total it reports for the lead. For Claude Code they're the totals it reports for the whole run.
+- The record keeps how many agents there were, and the card says so. A run in which another model did some of the work fails its checks.
+- Only frontier models can run a team. A local model isn't queued for one.
+
+With a **time limit** of its own, the model is told when it will be stopped. A run that reaches the limit is kept in `data/not-sent/` and isn't published, like any other unfinished run.
 
 ## What the worker does
 
@@ -308,6 +320,12 @@ With publishing enabled the worker uploads eligible bundles in `data/outbox/` an
       - **waiting:** not enough free memory right now; tried again later.
       - **failed:** the run didn't finish (stalled after 20 quiet minutes, or Codex failed), or it finished without making any files (for example a model that writes its tool calls as text); nothing is sent, and the dashboard's Retry puts it back at the top. Also when the pipeline itself hit an error twice; the first time, the job is retried after 10 minutes. You get a notification.
 5. Stops the engines it started, and sends one notification with what happened. Notifications are also written to `data/logs/alerts.log`.
+
+### Two builds at once
+
+While a round that allows it builds, the worker looks for a second one to go beside it: the first waiting job whose round also allows it, on a frontier model, with a signed-in account the first run isn't using. Two runs never share an account. The second run is a process of its own, with its own sandbox, engine gate, localhost ports and live figures, and does its whole job: checks, upload and wipe. When either ends, the next job that may share can take its place. Anything else waits until both are over. Both cards say another model was building at the same time.
+
+**Stop after this run** lets both finish, and **Emergency stop** stops both.
 
 Each run records the job it came from: job number, attempt, what launched it (by hand, or the 06:00 schedule), and the quiet check's measurements at the start.
 
@@ -361,6 +379,7 @@ What it shows, all live from the queue, the ledger and the running job:
   - While it runs the bar shows "Running" (or "Single run going" for a `mw run` started by hand).
 - the build milestones;
 - the queue: the running job pinned at the top with whether it's active or quiet (and how long until the 20-minute stop), then the waiting jobs with move-to-top, up, down and bottom buttons, whether each model is on this Mac, the memory it needs, and a context window picker for Ollama jobs; and a search box above them that shows only the boxes with a given word in their visible text (any of several words separated by spaces, so two words in different boxes bring up both; `*` stands for any letters within a word, so `med*` finds MedGemma2; Esc empties it);
+- when two builds run at once, the steps and the Arena of each, one under the other;
 - the job's steps, and the Arena for the stream: the model, effort and context as the title, the round, the "Built on" pyramid (Codex CLI, the engine, MLX or GGML, this Mac), the prompt in full, and six figures that update every 2 seconds: elapsed time, tokens read and written, output speed (with lowest and highest), API-equivalent cost, memory split into model and context (with the peak), GPU and CPU (with the peak). When a run ends it shows how it ended and its worst figures. The Arena's top-right corner holds an invisible focus button: click it and everything else disappears, leaving only the Arena filling the window, and in the Mac app the window itself goes to 1434 × 1086 (top-left corner kept); click the corner again or press Esc to bring the rest back and the window to its earlier size (it remembers the choice after a reload);
 - the model folder: both engines' models with sizes, how full the 600 GB limit is, and a Delete button with a confirm step (models a queued or running job needs can't be deleted; an Ollama model is deleted from the store the Ollama app shares, and the confirm step says so);
 - History: every finished job, listed, stored or failed with the reason, a play link, and Retry for failed ones; and a search box above it that works like the Queue's, over every finished run, not just the newest (up to 1,000);
@@ -382,7 +401,7 @@ Run figures come from `data/live.json`, which the run writes as it goes; lifetim
 
 - **Reads:** macOS system files, the Command Line Tools (python3, git), the Codex CLI, Blender and its run guard (when Blender is installed), and the run's own folder.
 - **Writes:** the run's own folder only.
-- **Network:** the engine proxy on port 52416, and a few localhost ports (3000, 4173, 5000, 5173, 8000, 8080, 8888) so a model can serve its own build.
+- **Network:** the engine proxy on port 52416, and a few localhost ports (3000, 4173, 5000, 5173, 8000, 8080, 8888) so a model can serve its own build. The second of two builds at once has the next port up from each, and neither can use the other's.
 - **Everything else is denied:** your home folder, other runs, this project, the internet, exo, both Ollama servers, and anything on this Mac's network address. So are the window server, LaunchServices and the GPU: a run can't open windows or start apps outside the sandbox.
 
 ### Blender in a run

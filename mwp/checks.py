@@ -1,18 +1,21 @@
-"""Round checks: for rounds whose prompt gives inputs and asks for results that can be worked out (the engineering
-rounds), the pipeline checks each build before its card is listed, and the card says how many checks passed.
+"""Round checks: for rounds whose prompt asks for something the pipeline can test by itself, it checks each build before
+its card is listed, and the card says how many checks passed.
 
-No round has checks now: on 20 December 2026 the engineering prompts became open briefs that name no window.modelWars
-functions, so their checks were retired. They're kept in tests/check_pages/checks/, where tests/checks_test.py runs
-them to test this machinery. A round that names such functions again gets mwp/checks/<round>.js.
+The multiplayer round has them (22 December 2026): a second player joins the build's room and looks at what arrives. The
+engineering rounds had them until 20 December 2026, when their prompts became open briefs that name no window.modelWars
+functions. Those are kept in tests/check_pages/checks/, where tests/checks_test.py runs them to test this machinery.
 
 A round's checks are mwp/checks/<round>.js, after mwp/checks/common.js. app/check.swift opens the build's public
 play address in a WebKit view nobody sees, lets it settle, and runs the script inside the page, where it drives the
 page's own controls and its window.modelWars functions (the prompt names them), works out the right answers itself,
-and compares. Each check gives its name, pass or fail, what was expected and what the page gave. Never fatal: if the
-checks can't run, the card is listed without them, with the reason kept.
+and compares. A script whose first line is "// open with ?..." has the page opened with that at the end of its address
+(a * in it becomes something random). Each check gives its name, pass or fail, what was expected and what the page gave.
+Never fatal: if the checks can't run, the card is listed without them, with the reason kept.
 """
 import hashlib
 import json
+import re
+import secrets
 import subprocess
 import tempfile
 from pathlib import Path
@@ -38,6 +41,16 @@ def version(round_id):
     return hashlib.sha256(script(round_id).encode()).hexdigest()[:12]
 
 
+def address(url, round_id):
+    """The build's address as its round's checks want it opened (see above). Its card's picture is taken there too, so
+    a game that a room code starts is shown being played, not waiting on its first screen."""
+    if not has(round_id):
+        return url
+    first = (DIR / f"{round_id}.js").read_text().split("\n", 1)[0]
+    m = re.match(r"// open with (\?\S+)$", first)
+    return url + m.group(1).replace("*", secrets.token_hex(4)) if m else url
+
+
 def tool():
     """The compiled tool, built again whenever its source is newer."""
     if not BIN.exists() or BIN.stat().st_mtime < SRC.stat().st_mtime:
@@ -61,7 +74,7 @@ def run(url, round_id):
         js = Path(d) / "check.js"
         js.write_text(script(round_id))
         try:
-            r = subprocess.run([str(exe), url, str(js)], capture_output=True, text=True, timeout=180)
+            r = subprocess.run([str(exe), address(url, round_id), str(js)], capture_output=True, text=True, timeout=180)
         except subprocess.TimeoutExpired:
             return {"ok": False, "why": "the checks took over 3 minutes"}
     try:

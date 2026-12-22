@@ -300,7 +300,7 @@ def publish(bundle, delete_after=True, log=print):
     shot = None
     if round_:
         result = listing.card(record, round_, title, play)
-        shot = send_screenshot(s, run_id, play, [n for n, _ in build], log)
+        shot = send_screenshot(s, run_id, checks.address(play, round_["id"]), [n for n, _ in build], log)
         if shot.get("url"):
             result["thumbnail"] = shot["url"]
         checked = run_checks(run_id, round_["id"], play, log)

@@ -30,7 +30,7 @@ job in the queue (one model, one prompt, one effort level), it:
 7. **Wipes** last: the sandbox, the caches, the loaded model and the local copy. If the upload didn't finish, the
    local copy stays in the outbox and is sent on the next worker run; a run that isn't sent is wiped after its checks.
 
-A run that fails, stalls for 20 minutes with no activity, or reaches its 3-hour limit, is never published. It's recorded with the reason, and
+A run that fails, stalls for 20 minutes with no activity, or reaches its limit (3 hours, or its round's own), is never published. It's recorded with the reason, and
 the pipeline moves on to the next job. A local run that other work on the Mac slowed down is void: nothing is sent,
 and it's redone first in line. A live dashboard, in its own Mac app, shows the queue and the running job.
 

@@ -7,7 +7,7 @@ How the pipeline works, in pictures. Start with the [README](../README.md); ever
 ![A day in the pipeline: from the 06:00 schedule, through tidying up and uploading, to running each queued job in a sandbox, checking it, wiping it, uploading it and deleting the local copy](flow.svg)
 
 - Every step is plain code. The only AI is the model being tested, and it works inside the sandbox.
-- One job runs at a time, and only on a quiet Mac.
+- One job runs at a time, and only on a quiet Mac. Two frontier models may build at once when their round allows it: their work happens on their providers' servers.
 - Nothing is deleted until the run has been checked, and the local copy goes only after the website has it.
 
 ## The parts
@@ -52,7 +52,7 @@ both builds on this Mac and skips publishing. Only the files in the workspace pa
 
 ## Promises
 
-- **One run at a time.** A second run is refused while one is in progress.
+- **One run at a time.** A second run is refused while one is in progress. The exception is a round that allows two frontier models at once, and both cards say so.
 - **Every run starts fresh.** The engine starts with nothing loaded and nothing cached. The first request must show no cached input, or the run is held.
 - **Checked before it's deleted.** All of these must hold before a run's sandbox is deleted:
   - the record is complete;
@@ -87,7 +87,10 @@ both builds on this Mac and skips publishing. Only the files in the workspace pa
 | One run | [mwp/run.py](../mwp/run.py) |
 | Optional local review | [mwp/intelligence.py](../mwp/intelligence.py), [mwp/build_checks.py](../mwp/build_checks.py) |
 | Sandbox | [mwp/sandbox.py](../mwp/sandbox.py) |
-| Codex | [mwp/codex.py](../mwp/codex.py) |
+| Codex, Claude Code | [mwp/codex.py](../mwp/codex.py), [mwp/claude_code.py](../mwp/claude_code.py) |
+| A round's own conditions | [mwp/rounds.py](../mwp/rounds.py), and [WORLDS.md](WORLDS.md) for how to use them |
+| A team of agents | [mwp/team.py](../mwp/team.py) |
+| Two builds at once | [mwp/slots.py](../mwp/slots.py), and `Beside` in [mwp/worker.py](../mwp/worker.py) |
 | Engine proxy | [mwp/proxy.py](../mwp/proxy.py) |
 | Bundle and checks | [mwp/package.py](../mwp/package.py) |
 | Machine details, cost | [mwp/telemetry.py](../mwp/telemetry.py), [mwp/pricing.py](../mwp/pricing.py) |
@@ -130,6 +133,7 @@ In `data/`:
 | `ollama-kv-cache/` | the pipeline's Ollama cache | emptied every run |
 | `job-prompts/` | a job's prompt during its run | deleted after |
 | `run.lock`, `worker.json` | the run lock, and which engines a running worker started | while it runs |
+| `slot-1.json`, `slot-2.json` | the frontier runs building now, and the account each one uses | while they run |
 
 Elsewhere:
 
