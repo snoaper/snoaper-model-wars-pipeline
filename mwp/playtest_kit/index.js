@@ -79,6 +79,15 @@ function find(page, asFile) {
 
 // ---------- opening it ----------
 
+// The pipes and processes that could keep this process going: its own output's, the browser's, and any the script starts.
+const PIPES = /^(PipeWrap|ProcessWrap)$/;
+const pipes = () => process.getActiveResourcesInfo().filter((r) => PIPES.test(r)).length;
+const OUTPUT = [process.stdout, process.stderr] && pipes();   // counted from now on: they're only opened when they're first used
+
+// How many things a script has asked a page, or its context, to tell it about.
+const listeners = (o) => o.eventNames().reduce((n, event) => n + o.listenerCount(event), 0)
+  + (o._bindings ? o._bindings.size : 0) + (o._routes ? o._routes.length : 0);
+
 /**
  * Opens a page in a browser of its own, once for each player.
  *   page     a file in the workspace or $TMPDIR (index.html if left out), or an address on this Mac
@@ -117,6 +126,7 @@ async function start({ target, players, size, room, limit, giveBack, onLimit }) 
   const url = new URL(target.url || web.url + target.served);
   if (code) url.searchParams.set("room", code);
   const { chromium } = require(settings.core);
+  const before = pipes();
   const browser = await chromium.launch({
     executablePath: settings.browser, headless: true, chromiumSandbox: false, args: ARGS, timeout: 60000,
     handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
@@ -128,6 +138,8 @@ async function start({ target, players, size, room, limit, giveBack, onLimit }) 
   const pages = [];
   const urls = [];
   const look = crypto.randomBytes(6).toString("hex");
+  const ours = pipes() - before;
+  const usual = new WeakMap();   // the listeners each page and context has from the kit and from playwright-core
   let pid = null;
 
   // ----- closing it, on every way out -----
@@ -158,12 +170,14 @@ async function start({ target, players, size, room, limit, giveBack, onLimit }) 
     process.exit(1);
   }, limit * 1000);
   limitTimer.unref();
-  // A script that ends without close() would sit here until the limit, kept alive by nothing but its browser. That's when
-  // no call to the browser is waiting for its answer (_connection is playwright-core's own; its version is pinned).
+  // A script that ends without close() would sit here until the limit, kept going by nothing but its browser: no timer, no
+  // process of its own, no call that's waiting for the browser's answer, and nothing it listens for in a page. (_connection,
+  // _bindings and _routes are playwright-core's own; its version is pinned.)
   let idle = 0;
   const overTimer = setInterval(() => {
     const calls = browser._connection && browser._connection._callbacks;
-    const over = calls && !calls.size && process.getActiveResourcesInfo().every((r) => r === "PipeWrap" || r === "ProcessWrap");
+    const listening = browser.contexts().some((c) => [c, ...c.pages()].some((o) => listeners(o) > (usual.get(o) || 0)));
+    const over = calls && !calls.size && !listening && pipes() <= OUTPUT + ours && process.getActiveResourcesInfo().every((r) => PIPES.test(r));
     idle = over ? idle + 1 : 0;
     if (idle < 3) return;
     console.error("playtest: the script has ended without close(), so its browser is closed now.");
@@ -183,6 +197,7 @@ async function start({ target, players, size, room, limit, giveBack, onLimit }) 
     const i = pages.push(p) - 1;
     urls.push(url.href);
     const waitingFor = follow(p, i + 1, url.href, problems, log);
+    for (const o of [context, p]) usual.set(o, listeners(o));
     await p.goto(url.href, { waitUntil: "load", timeout: LOAD_MS }).catch((e) => {
       const files = waitingFor();
       problems.add(i + 1, "not loaded", !/Timeout/.test(e.message) ? String(e.message).split("\n")[0]

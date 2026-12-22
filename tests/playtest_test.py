@@ -283,7 +283,7 @@ def answer(rd, name, text):
 def processes(rd):
     """What's still going for this run: its server, its scripts and its browsers."""
     out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
-    return [line.strip()[:200] for line in out.splitlines() if f"{rd}/" in line]
+    return [line.strip() for line in out.splitlines() if f"{rd}/" in line]
 
 
 def gone(rd, what="", seconds=10):
@@ -496,6 +496,16 @@ const { open } = require("playtest");
   await game.close();
 })().catch((e) => { console.log(JSON.stringify(e.message)); process.exit(1); });
 """
+FORGETFUL = r"""
+const { open } = require("playtest");
+(async () => {
+  const game = await open({ size: "320x180", limit: 60 });
+  const [page] = game.pages;
+  await page.evaluate(() => { setTimeout(() => console.log("at last"), 4500); });
+  await new Promise((done) => { const heard = (m) => { if (m.text() === "at last") { page.off("console", heard); done(); } }; page.on("console", heard); });
+  console.log("heard it");
+})();
+"""
 
 if not have_browser:
     skipped.append("the browser")
@@ -525,6 +535,9 @@ else:
     check("a page that isn't there is said to be missing", code == 2 and "no page called nowhere.html" in out, out)
     got = answer(rd, "late.cjs", LATE)
     check("a script can bring in a late player, and no page is ever hidden", got == [2, 3, [False] * 3, []], got)
+    out, code = in_run(rd, script(rd, "forgetful.cjs", FORGETFUL))
+    check("a script may wait for a page as long as it likes, and one that ends without close() still ends", out.splitlines() == [
+        "heard it", "playtest: the script has ended without close(), so its browser is closed now."] and code == 0, out)
 
     look = Started(rd, "playtest look --size 320x180 --wait 60")
     look.says()   # its address, once the page is open
