@@ -44,10 +44,8 @@ def version(round_id):
 def address(url, round_id):
     """The build's address as its round's checks want it opened (see above). Its card's picture is taken there too, so
     a game that a room code starts is shown being played, not waiting on its first screen."""
-    if not has(round_id):
-        return url
-    first = (DIR / f"{round_id}.js").read_text().split("\n", 1)[0]
-    m = re.match(r"// open with (\?\S+)$", first)
+    f = DIR / f"{round_id}.js"
+    m = re.match(r"// open with (\?\S+)\n", f.read_text()) if f.is_file() else None
     if not m:
         return url
     more = m.group(1).replace("*", secrets.token_hex(4))
