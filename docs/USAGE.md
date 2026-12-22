@@ -173,7 +173,11 @@ A round can come with starter files, such as a starter page or the Three.js libr
 ./mw queue add --model qwen4:35b-a3b --prompt prompts/site/one-prompt-youtube-games.md --effort high
 ```
 
-Every run stops after 3 hours in all and is recorded as "timeout". It stops sooner after 20 minutes with no activity at all (no tokens from the engine, no commands, no file edits), recorded as "stalled". `--timeout N` gives one job a shorter limit; it can't make it longer.
+Every run has a three-hour limit. Reaching it counts as a `timeout`. The `--timeout N` option can shorten that limit for one job.
+
+The pipeline sends the same short progress check to the running model after **5, 10, 15 and 20 minutes** of silence. It gives the fourth nudge **30 seconds** to get a response before stopping the run as `stalled`. Nudges stay in the current session and leave active tools running. The overall time limit and emergency stops still apply.
+
+Model output, tool activity or a file update in the workspace starts a new five-minute countdown. This includes frames written by a background render. Sending a reminder, receiving its acknowledgement or keeping a connection open does not reset the clock. The running job shows the countdown, how many nudges went out and whether any failed. The timing section of `run.json` records each attempt, its time and the reminder text separately from the original prompt.
 
 A reply that grows past the run's context window is cut off there, and the run is stopped and recorded as failed. By then the model can no longer see the start of its own instructions, and Ollama would otherwise drop the oldest part and keep generating: on 20 December one reply ran for six hours that way, to 400,000 tokens, with nothing written. That's why both limits exist.
 
@@ -213,7 +217,7 @@ wait in Queue, saying why, and the worker stops once nothing else is left. Tick 
 
 A run's generation speed is the engine's output tokens over the time from the first streamed piece to the end of each reply. Until 20 December it ran only to the last streamed piece, and since engines can send part of a reply at once (a tool call's arguments), some recorded top speeds came out too high, over 1,000 tokens a second for a few MedGemma2 runs. Speeds aren't sent to the site.
 
-Only complete runs are sent to snoaper.uk. A stalled, timed-out or failed run gets one try: its job is marked failed with the reason (for example "stalled: stopped after 20 minutes with no activity; nothing was sent"), you get a notification, and it isn't queued again by itself. `./mw retry <job>` puts it back in the queue.
+Only complete runs are sent to snoaper.uk. A stalled, timed-out or failed run gets one try. Its job is marked failed with the reason and you get a notification. Use `./mw retry <job>` to put it back in the queue.
 
 ```bash
 ./mw schedule install
@@ -252,7 +256,7 @@ Ollama 0.40 saves conversation caches to disk, and by default they would be shar
 5. Creates a sandbox folder with a neutral random name under `/private/tmp/mwp-runs/`. It holds an empty workspace, an empty home folder, and a Codex config that turns off web search, other agents, apps, plugins, browsers, memory and hooks.
 6. Starts the engine proxy. It forwards only the job's model and only the calls Codex needs, refuses tools the engine would run itself (such as web search), and records every request.
 7. Runs the isolation self-test inside the sandbox. If any check fails, the run stops.
-8. Runs `codex exec` inside the sandbox and times it from the moment the prompt is handed over until Codex reports the turn finished.
+8. Starts `codex app-server --stdio` inside the sandbox with a fresh ephemeral thread. It can steer that turn if progress stops. Claude runs use Claude Code's streaming input and output in a fresh session with persistence disabled. The clock covers the session through the final result or stop.
 9. Writes the bundle to `data/outbox/<run id>/`:
    - `run.json`: every recorded field
    - `source.zip`: the build

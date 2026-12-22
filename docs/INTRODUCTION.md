@@ -21,7 +21,9 @@ ChatGPT and Claude models play the same rounds through their own agents (Codex a
 some of each plan spare (10% unless you say otherwise) and uses whichever signed-in account resets soonest.
 
 **3. The referee.** The record must be complete, the token counts must match the engine's, there must be no cached
-head start, and every file must match its hash. Silent for 20 minutes or past 3 hours? Out. If other work on the Mac
+head start, and every file must match its hash. A quiet run gets a nudge every five minutes. New output, tool
+activity or a file update restarts the countdown. After the fourth unanswered nudge, the run has 30 seconds to
+show progress. The three-hour limit still applies. If other work on the Mac
 slows a run down for 2 minutes, the run is void and redone first in line. No "the dog ate my GPU".
 
 **4. The trophy cabinet.** Plain code, with no AI and no approval step, uploads the build and its record, reads it

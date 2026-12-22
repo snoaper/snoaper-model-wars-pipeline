@@ -30,7 +30,11 @@ job in the queue (one model, one prompt, one effort level), it:
 7. **Wipes** last: the sandbox, the caches, the loaded model and the local copy. If the upload didn't finish, the
    local copy stays in the outbox and is sent on the next worker run; a run that isn't sent is wiped after its checks.
 
-A run that fails, stalls for 20 minutes with no activity, or reaches its 3-hour limit, is never published. It's recorded with the reason, and
+After 5, 10, 15 and 20 minutes without progress, the pipeline nudges the model in the same session.
+Model output, tool activity or a workspace file update restarts the countdown. A renderer writing frames can
+keep working. If the last nudge gets no response within 30 seconds, the run stops as stalled.
+
+A run that fails, stalls or reaches its 3-hour limit is never published. It's recorded with the reason, and
 the pipeline moves on to the next job. A local run that other work on the Mac slowed down is void: nothing is sent,
 and it's redone first in line. A live dashboard, in its own Mac app, shows the queue and the running job.
 
@@ -46,8 +50,9 @@ own machine and compare. Everything that decides a run is in this repository:
   `isolation-block.txt`. The other is the delivery rules (`DELIVERY` in `mwp/run.py`): a self-contained `index.html`,
   no build step and no external requests. `compose_prompt` in `mwp/run.py` puts them together. Every model gets the
   same text, word for word.
-- **The harness.** Codex CLI drives the model. Its settings are in `mwp/codex_model_template.json`, and `mwp/codex.py`
-  and `mwp/run.py` show how a run starts. The effort and context size are on each card.
+- **The harness.** Codex CLI uses an ephemeral thread and Claude Code uses a session with persistence disabled.
+  See `mwp/codex.py`, `mwp/claude_code.py` and `mwp/watchdog.py` for the session and reminder logic.
+  The effort and context size are on each card.
 - **The engines.** exo (Apple MLX) or Ollama, chosen as described in "Which engine runs a model" in [docs/USAGE.md](docs/USAGE.md). The model
   id, weights and quantisation are in each card's run details.
 - **The sandbox.** `mwp/sandbox.py` holds the macOS sandbox profile. A run can only see its own workspace, and it has

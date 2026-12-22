@@ -38,6 +38,7 @@ def _pass(run_dir, bundle, proxy, prompt, remaining, report, stage, deadline=Non
         "stage": stage, "prompt_file": path, "prompt_sha256": package.sha256_file(bundle / path),
         "elapsed_seconds": result["elapsed_seconds"], "exit_code": result["exit_code"],
         "stopped_for": result["stopped_for"], "usage": usage,
+        "nudges": result.get("nudges", []),
         "requests": engine["requests"], "models": engine["models_sent"], "efforts": engine["efforts_sent"],
         "engine_usage": {k: engine[k] for k in ("input_tokens", "cached_input_tokens", "output_tokens")},
     })
@@ -47,6 +48,7 @@ def _pass(run_dir, bundle, proxy, prompt, remaining, report, stage, deadline=Non
 def _combined(build, review):
     """The runner expects one clock and one usage report. No partial Codex totals on an interrupted review."""
     result = dict(review, t_submit=build["t_submit"], errors=build["errors"] + review["errors"])
+    result["nudges"] = build.get("nudges", []) + review.get("nudges", [])
     result["elapsed_seconds"] = round((review["t_turn_end"] or review["t_exit"]) - build["t_submit"], 3)
     if review["turn_completed"]:
         usages = [r["turn_completed"].get("usage") or {} for r in (build, review)]

@@ -3,13 +3,13 @@ import copy
 import json
 import os
 import shutil
-import signal
 import subprocess
 import threading
 import time
 from pathlib import Path
 
 from . import config, sandbox
+from .watchdog import Watchdog
 
 # Everything a Model Wars run doesn't need is switched off, so every model gets the same, minimal tool set:
 # a shell, file editing and image viewing. No web search, other agents, apps, plugins, browsers or memory.
@@ -135,90 +135,183 @@ def keep_refreshed_sign_in(run_dir, account=None):
     return False
 
 
+# The app server exposes one live, steerable turn over stdin/stdout. Keep the public events and measurements
+# compatible with codex exec, without saving unrelated RPCs (e.g. account and device notifications).
+_USAGE = {"inputTokens": "input_tokens", "cachedInputTokens": "cached_input_tokens",
+          "cacheWriteInputTokens": "cache_write_input_tokens", "outputTokens": "output_tokens",
+          "reasoningOutputTokens": "reasoning_output_tokens"}
+_ITEMS = {"agentMessage": "agent_message", "commandExecution": "command_execution", "fileChange": "file_change",
+          "imageView": "image_view", "reasoning": "reasoning", "plan": "plan", "contextCompaction": "context_compaction"}
+_DELTAS = {"item/agentMessage/delta", "item/plan/delta", "item/reasoning/textDelta",
+           "item/reasoning/summaryTextDelta", "item/commandExecution/outputDelta", "item/fileChange/outputDelta"}
+
+
+def _item(item):
+    """Just the model's work. In particular a userMessage can be an echo of our own nudge."""
+    kind = _ITEMS.get(item.get("type"))
+    if not kind:
+        return None
+    fields = ("id", "text", "command", "status", "changes", "path", "summary")
+    out = {k: item[k] for k in fields if k in item}
+    if kind == "command_execution":
+        out.update(aggregated_output=item.get("aggregatedOutput"), exit_code=item.get("exitCode"))
+    return dict(out, type=kind)
+
+
+class _Turn:
+    """One ephemeral thread, one turn. Steer targets the exact turn or fails without starting another one."""
+
+    def __init__(self, process, workspace, prompt):
+        self.p, self.workspace, self.prompt = process, workspace, prompt
+        self.thread = self.turn = None
+        self._reply = threading.Condition()
+        self._accepted = None
+        self._request = 3  # ids 1 to 3 are initialize, thread/start and turn/start
+
+    def send(self, method, params, request=None):
+        msg = {"method": method, "params": params}
+        if request is not None:
+            msg["id"] = request
+        self.p.stdin.write((json.dumps(msg) + "\n").encode())
+        self.p.stdin.flush()
+
+    def response(self, msg):
+        """Complete the handshake, or tell the watchdog whether the server accepted a steering request."""
+        req, error = msg["id"], msg.get("error")
+        if msg.get("method"):  # never grant an unexpected server request
+            raise ValueError(f"Unexpected Codex request: {msg['method']}")
+        if req not in (1, 2, 3):
+            with self._reply:
+                if req == self._request:
+                    self._accepted = not error and (msg.get("result") or {}).get("turnId") == self.turn
+                    self._reply.notify_all()
+            if error:
+                return {"type": "nudge.rejected", "message": error["message"]}
+        elif error:
+            raise ValueError(error["message"])
+        elif req == 1:
+            self.send("initialized", {})
+            self.send("thread/start", {"cwd": str(self.workspace), "ephemeral": True}, 2)
+        elif req == 2:
+            thread = msg["result"]["thread"]
+            if not thread.get("ephemeral"):
+                raise ValueError("Codex did not open an ephemeral thread")
+            self.thread = thread["id"]
+            self.send("turn/start", {"threadId": self.thread, "input": [{"type": "text", "text": self.prompt}]}, 3)
+            return {"type": "thread.started", "thread_id": self.thread}
+        else:
+            self.turn = msg["result"]["turn"]["id"]
+            return {"type": "turn.started"}
+
+    def nudge(self, text):
+        with self._reply:
+            if not self.turn or self.p.poll() is not None:
+                return False
+            self._request += 1
+            self._accepted = None
+            try:
+                self.send("turn/steer", {"threadId": self.thread, "expectedTurnId": self.turn,
+                                         "input": [{"type": "text", "text": text}]}, self._request)
+            except (OSError, ValueError):
+                return False
+            # This is the local CLI's acknowledgement, never a wait for a model response.
+            self._reply.wait_for(lambda: self._accepted is not None or not self.turn, timeout=0.5)
+            return self._accepted is True
+
+    def close(self):
+        with self._reply:
+            self.turn = None
+            self._reply.notify_all()
+            try:
+                self.p.stdin.close()
+            except OSError:
+                pass
+
+
 def run(run_dir, prompt_text, timeout_s, events_path, final_path, stderr_path, idle_s=None, activity=None,
         extra_env=None, stop_reason=None):
-    """Run one Codex turn in the sandbox. Returns timing and the final usage event.
-
-    The clock starts just before the prompt is handed to Codex and stops when Codex reports the turn finished
-    (turn.completed or turn.failed), or when the run is stopped.
-
-    It's stopped when nothing has happened for idle_s seconds: no Codex event and, through activity() (the
-    engine proxy's last streamed byte), no tokens from the engine. timeout_s, if set, is a limit on the total time.
-    stop_reason(), if given, names a reason to stop now (a runaway reply), or returns None.
-    """
+    """Run one Codex turn. The clock includes CLI startup as before, and ends at the turn's completion or stop."""
     run_dir = Path(os.path.realpath(run_dir))
-    argv = sandbox.wrap(run_dir, [str(config.CODEX_BIN), "exec", "--ephemeral", "--skip-git-repo-check",
-                                  "--json", "-o", str(final_path), "-"])
+    workspace = run_dir / "workspace"
+    argv = sandbox.wrap(run_dir, [str(config.CODEX_BIN), "app-server", "--stdio"])
     env = sandbox.sandbox_env(run_dir)
     env.update(extra_env or {})
     result = {"turn_completed": None, "turn_failed": None, "errors": [], "timed_out": False,
               "stopped_for": None, "idle_seconds": None}
+    usage, final, t_done = {}, "", None
     with open(events_path, "w") as ev_out, open(stderr_path, "w") as err_out:
-        t_submit = time.time()
-        p = subprocess.Popen(argv, cwd=str(run_dir / "workspace"), env=env, stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, stderr=err_out, start_new_session=True)
-        p.stdin.write(prompt_text.encode())
-        p.stdin.close()
-        t_done = [None]
-        last_event = [t_submit]
-
-        def idle_for():
-            seen = max(last_event[0], activity() if activity else 0)
-            return time.time() - seen
-
-        def watchdog():
-            deadline = t_submit + timeout_s if timeout_s else None
-            while p.poll() is None:
-                if deadline and time.time() >= deadline:
-                    result["stopped_for"] = "time limit"
-                    break
-                if idle_s and idle_for() >= idle_s:
-                    result["stopped_for"] = "no activity"
-                    result["idle_seconds"] = round(idle_for())
-                    break
-                why = stop_reason() if stop_reason else None
-                if why:
-                    result["stopped_for"] = why
-                    break
-                time.sleep(1)
-            if p.poll() is None and result["stopped_for"]:
-                result["timed_out"] = True
-                try:
-                    os.killpg(p.pid, signal.SIGTERM)
-                    time.sleep(5)
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-
-        wd = threading.Thread(target=watchdog, daemon=True)
-        wd.start()
-        for raw in p.stdout:
-            t = time.time()
-            last_event[0] = t
-            line = raw.decode("utf-8", "replace").rstrip("\n")
-            try:
-                ev = json.loads(line)
-            except ValueError:
-                ev = {"type": "_unparsed", "text": line}
-            ev_out.write(json.dumps({"t": t, "event": ev}) + "\n")
+        def log(t, event):
+            ev_out.write(json.dumps({"t": t, "event": event}) + "\n")
             ev_out.flush()
-            kind = ev.get("type")
-            if kind == "turn.completed":
-                result["turn_completed"] = ev
-                t_done[0] = t
-            elif kind == "turn.failed":
-                result["turn_failed"] = ev
-                t_done[0] = t
-            elif kind == "error":
-                result["errors"].append(ev.get("message"))
-        p.stdout.close()
-        p.wait()
-        t_exit = time.time()
+
+        t_submit = time.time()
+        p = subprocess.Popen(argv, cwd=str(workspace), env=env, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=err_out, start_new_session=True)
+        session = _Turn(p, workspace, prompt_text)
+        watch = Watchdog(p, result, workspace, t_submit, timeout_s, idle_s, activity, session.nudge, stop_reason).start()
+        try:
+            session.send("initialize", {"clientInfo": {"name": "mwp", "version": "1.0"}}, 1)
+            for raw in p.stdout:
+                t = time.time()
+                msg = json.loads(raw)
+                if "id" in msg:
+                    event = session.response(msg)
+                    if event:
+                        log(t, event)
+                    continue  # steering acknowledgements are not model activity
+
+                method, params = msg.get("method", ""), msg.get("params") or {}
+                if not session.thread or params.get("threadId") != session.thread:
+                    continue
+                if method in ("item/started", "item/completed"):
+                    item = _item(params["item"])
+                    if item:
+                        watch.progress(t)
+                        log(t, {"type": method.replace("/", "."), "item": item})
+                        if item["type"] == "agent_message" and method == "item/completed":
+                            final = item.get("text") or ""
+                elif method in _DELTAS and params.get("delta"):
+                    watch.progress(t)
+                elif method == "thread/tokenUsage/updated":
+                    # The totals are cumulative, including work after each steering message.
+                    total = params["tokenUsage"]["total"]
+                    usage = {v: total[k] for k, v in _USAGE.items() if k in total}
+                elif method == "error":
+                    reason = params["error"]["message"]
+                    result["errors"].append(reason)
+                    log(t, {"type": "error", "message": reason})
+                elif method == "turn/completed" and params["turn"]["id"] == session.turn:
+                    t_done = t
+                    turn = params["turn"]
+                    if turn["status"] == "completed":
+                        result["turn_completed"] = {"type": "turn.completed", "usage": usage}
+                        log(t, result["turn_completed"])
+                    else:
+                        err = turn.get("error") or {"message": "Codex turn " + turn["status"]}
+                        result["turn_failed"] = {"type": "turn.failed", "error": {"message": err["message"]}}
+                        log(t, result["turn_failed"])
+                    break
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            if not result["timed_out"]:
+                result["errors"].append(str(e))
+                result["turn_failed"] = {"type": "turn.failed", "error": {"message": str(e)}}
+                log(time.time(), result["turn_failed"])
+        finally:
+            session.close()
+            p.stdout.close()
+            p.wait()
+            t_exit = time.time()
+            watch.close()
+
+    # An untrusted command could have created a symlink here. Never follow it from the host.
+    Path(final_path).unlink(missing_ok=True)
+    with open(final_path, "x") as f:
+        f.write(final if result["turn_completed"] else "")
     result.update({
         "t_submit": t_submit,
-        "t_turn_end": t_done[0],
+        "t_turn_end": t_done,
         "t_exit": t_exit,
         "exit_code": p.returncode,
-        "elapsed_seconds": round((t_done[0] or t_exit) - t_submit, 3),
+        "elapsed_seconds": round((t_done or t_exit) - t_submit, 3),
     })
     return result

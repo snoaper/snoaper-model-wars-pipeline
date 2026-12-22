@@ -99,8 +99,8 @@ def cmd_selftest(a):
 def _run_options(parser):
     parser.add_argument("--timeout", type=int, default=config.DEFAULT_TIMEOUT_MIN,
                         help=f"shorten the {config.RUN_TIME_LIMIT_MIN:g}-minute maximum for the whole run, "
-                             f"including any second pass. 0 keeps that limit. Runs also stop after "
-                             f"{config.IDLE_STOP_MIN:g} minutes without activity")
+                             f"including any second pass. 0 keeps that limit. Quiet runs get {config.IDLE_NUDGES} "
+                             f"nudges over {config.IDLE_STOP_MIN:g} minutes and a final response window.")
     parser.add_argument("--intelligence-wrapper", "--wrapper", action="store_true",
                         help="add a second pass to check and fix the build with the same local model. "
                              "Wrapped results stay on this Mac in data/wrapped-runs/ and are never uploaded")

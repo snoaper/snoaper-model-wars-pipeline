@@ -7,13 +7,13 @@ reply's usage while it runs, and the totals in its result when it finishes.
 """
 import json
 import os
-import signal
 import subprocess
 import threading
 import time
 from pathlib import Path
 
 from . import config, frontier, sandbox, usage
+from .watchdog import Watchdog
 
 TOOLS = "Bash,Read,Write,Edit,Glob,Grep"
 
@@ -32,8 +32,18 @@ class Counter:
 
     def event(self, ev, t):
         with self._lock:
-            self.last_activity = t
             kind = ev.get("type")
+            # A queued nudge can produce a user echo, connection traffic and CLI status events
+            # even if the model never answers. Only model output and actual tool work count.
+            progress = (
+                kind == "assistant"
+                or (kind == "stream_event" and (ev.get("event") or {}).get("type") == "content_block_delta")
+                or (kind == "system" and ev.get("subtype") in ("task_started", "task_notification"))
+                or (kind == "user" and any(isinstance(c, dict) and c.get("type") == "tool_result"
+                                            for c in (ev.get("message") or {}).get("content") or []))
+            )
+            if progress:
+                self.last_activity = t
             if kind == "assistant":
                 msg = ev.get("message") or {}
                 if msg.get("id") and msg.get("usage"):
@@ -60,6 +70,7 @@ class Counter:
                             self.speeds.append(round(out / (t1 - t0), 1))
                 elif st == "message_stop":
                     self._active = None
+            return progress
 
     def live(self):
         with self._lock:
@@ -94,7 +105,8 @@ def tokens_from(usage):
 
 
 def argv(model_id, effort):
-    return [str(frontier.claude_bin()), "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+    return [str(frontier.claude_bin()), "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+            "--verbose", "--include-partial-messages",
             "--model", model_id, "--effort", effort, "--tools", TOOLS, "--allowedTools", TOOLS,
             "--dangerously-skip-permissions",
             "--no-session-persistence", "--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}',
@@ -127,10 +139,23 @@ def env(run_dir, gate_port, token_fd):
     return e
 
 
+def _session_result(previous, event):
+    """The CLI reports usage per turn, while modelUsage and total_cost_usd already cover the session."""
+    if not previous:
+        return event
+    before, current = previous.get("usage") or {}, event.get("usage") or {}
+    usage = dict(current)
+    for key in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"):
+        if key in ("input_tokens", "output_tokens") and (before.get(key) is None or current.get(key) is None):
+            usage[key] = None  # incomplete counts fall back to the individual streamed replies
+        else:
+            usage[key] = (before.get(key) or 0) + (current.get(key) or 0)
+    return dict(event, usage=usage, num_turns=(previous.get("num_turns") or 0) + (event.get("num_turns") or 0))
+
+
 def run(run_dir, prompt_text, model_id, effort, gate_port, timeout_s, events_path, final_path, stderr_path,
         idle_s=None, activity=None, counter=None, token=None, account=None):
-    """Run one Claude Code turn in the sandbox. Returns timing and the result event, in the shape codex.run returns
-    (turn_completed is Claude Code's result when it succeeded, turn_failed when it reported an error)."""
+    """Run one isolated Claude Code session, keeping input open for reminders during background work."""
     run_dir = Path(os.path.realpath(run_dir))
     (run_dir / "claude-config").mkdir(parents=True, exist_ok=True)
     cmd = sandbox.wrap(run_dir, argv(model_id, effort))
@@ -151,68 +176,83 @@ def run(run_dir, prompt_text, model_id, effort, gate_port, timeout_s, events_pat
                                  stdout=subprocess.PIPE, stderr=err_out, start_new_session=True, pass_fds=(rfd,))
         finally:
             os.close(rfd)
-        p.stdin.write(prompt_text.encode())
-        p.stdin.close()
-        t_done = [None]
+        input_lock = threading.Lock()
 
-        def idle_for():
-            seen = max(counter.last_activity or t_submit, activity() if activity else 0)
-            return time.time() - seen
+        def send(text):
+            line = json.dumps({"type": "user", "message": {"role": "user", "content": text},
+                               "parent_tool_use_id": None}) + "\n"
+            with input_lock:
+                if p.stdin.closed:
+                    return False
+                p.stdin.write(line.encode())
+                p.stdin.flush()
+                return True
 
-        def watchdog():
-            deadline = t_submit + timeout_s if timeout_s else None
-            while p.poll() is None:
-                if deadline and time.time() >= deadline:
-                    result["stopped_for"] = "time limit"
-                    break
-                if idle_s and idle_for() >= idle_s:
-                    result["stopped_for"] = "no activity"
-                    result["idle_seconds"] = round(idle_for())
-                    break
-                time.sleep(1)
-            if p.poll() is None and result["stopped_for"]:
-                result["timed_out"] = True
+        def close_input():
+            with input_lock:
                 try:
-                    os.killpg(p.pid, signal.SIGTERM)
-                    time.sleep(5)
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
+                    p.stdin.close()
+                except BrokenPipeError:
                     pass
 
-        threading.Thread(target=watchdog, daemon=True).start()
-        for raw in p.stdout:
-            t = time.time()
-            line = raw.decode("utf-8", "replace").rstrip("\n")
-            try:
-                ev = json.loads(line)
-            except ValueError:
-                ev = {"type": "_unparsed", "text": line}
-            counter.event(ev, t)
-            kind = ev.get("type")
-            if kind == "stream_event":
-                continue   # the pieces of each reply: counted for speed, not kept (the full reply follows)
-            ev_out.write(json.dumps({"t": t, "event": ev}) + "\n")
-            ev_out.flush()
-            if kind == "system" and ev.get("subtype") == "init":
-                result["init"] = {k: ev.get(k) for k in ("model", "tools", "mcp_servers", "permissionMode",
-                                                         "apiKeySource", "claude_code_version", "effort")}
-            elif kind == "rate_limit_event":
+        t_done = None
+        background = False
+        watch = Watchdog(p, result, run_dir / "workspace", t_submit, timeout_s, idle_s, activity, send)
+        watch.start()
+        try:
+            send(prompt_text)
+            for raw in p.stdout:
+                t = time.time()
+                line = raw.decode("utf-8", "replace").rstrip("\n")
                 try:
-                    usage.note_claude(ev.get("rate_limit_info"), model=model_id, account=account)   # for Settings
-                except OSError:
-                    pass
-            elif kind == "result":
-                result["result_event"] = ev
-                t_done[0] = t
-                if ev.get("is_error") or ev.get("subtype") != "success":
-                    result["turn_failed"] = ev
-                    result["errors"].append(ev.get("result") or ev.get("subtype"))
-                else:
-                    result["turn_completed"] = ev
-        p.wait()
-        t_exit = time.time()
+                    ev = json.loads(line)
+                except ValueError:
+                    ev = {"type": "_unparsed", "text": line}
+                if counter.event(ev, t):
+                    watch.progress(t)
+                kind = ev.get("type")
+                if kind == "stream_event":
+                    continue   # the pieces of each reply: counted for speed, not kept (the full reply follows)
+                ev_out.write(json.dumps({"t": t, "event": ev}) + "\n")
+                ev_out.flush()
+                if kind == "system" and ev.get("subtype") == "init":
+                    result["init"] = {k: ev.get(k) for k in ("model", "tools", "mcp_servers", "permissionMode",
+                                                             "apiKeySource", "claude_code_version", "effort")}
+                elif kind == "system" and ev.get("subtype") == "background_tasks_changed":
+                    background = bool(ev.get("tasks"))
+                elif kind == "rate_limit_event":
+                    try:
+                        usage.note_claude(ev.get("rate_limit_info"), model=model_id, account=account)   # for Settings
+                    except OSError:
+                        pass
+                elif kind == "result":
+                    # Claude emits intermediate results while a background command runs. Its
+                    # completion triggers another turn in the same session. Drain all of stdout.
+                    result["result_event"] = _session_result(result["result_event"], ev)
+                    failed = ev.get("is_error") or ev.get("subtype") != "success"
+                    if background and not failed:
+                        continue
+                    t_done = t
+                    close_input()
+                    if failed:
+                        result["turn_failed"] = ev
+                        result["turn_completed"] = None
+                        result["errors"].append(ev.get("result") or ev.get("subtype"))
+                    elif not result["turn_failed"]:
+                        result["turn_completed"] = ev
+        except BrokenPipeError:
+            result["errors"].append("Claude Code closed its input before receiving the prompt")
+        finally:
+            close_input()
+            p.stdout.close()
+            p.wait()
+            t_exit = time.time()
+            watch.close()
     final = (result["result_event"] or {}).get("result")
-    Path(final_path).write_text(final if isinstance(final, str) else "")
-    result.update({"t_submit": t_submit, "t_turn_end": t_done[0], "t_exit": t_exit, "exit_code": p.returncode,
-                   "elapsed_seconds": round((t_done[0] or t_exit) - t_submit, 3)})
+    # The sandbox can leave a symlink at this path. Never write through it from the host.
+    Path(final_path).unlink(missing_ok=True)
+    with open(final_path, "x") as f:
+        f.write(final if isinstance(final, str) else "")
+    result.update({"t_submit": t_submit, "t_turn_end": t_done, "t_exit": t_exit, "exit_code": p.returncode,
+                   "elapsed_seconds": round((t_done or t_exit) - t_submit, 3)})
     return result

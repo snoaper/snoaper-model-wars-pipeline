@@ -64,6 +64,15 @@ def step(name, **fields):
     update(step=name, **fields)
 
 
+def activity(seen, source, attempts, sent, next_at, interval):
+    """The sampler publishes the same progress clock and reminder state as the running watchdog."""
+    with _lock:
+        if _state.get("step") == "building":
+            _state["last_activity"] = seen
+            _state["nudges"] = {"attempts": attempts, "sent": sent, "limit": config.IDLE_NUDGES,
+                                "source": source, "next_at": next_at, "interval_seconds": interval}
+
+
 def end(outcome, detail=None, job_id=None):
     """The run is over: keep its last numbers for the dashboard, with how it ended. With job_id, only if the live
     file is that job's (a job stopped before its run began leaves the last run's record alone)."""
@@ -196,8 +205,7 @@ class _Sampler(threading.Thread):
         lv = self.proxy.live()
         fields = {"tokens": {"input": lv["input"], "output": lv["output"], "total": lv["total"]},
                   "speed": {"now": lv["speed_now"], "lowest": lv["speed_lowest"], "highest": lv["speed_highest"]},
-                  "streaming": lv["streaming"], "requests": lv["requests"],
-                  "last_activity": self.proxy.last_activity}
+                  "streaming": lv["streaming"], "requests": lv["requests"]}
         if n % 5 == 0 and self.cost_fn:
             try:
                 fields["cost_usd"] = self.cost_fn({"input_tokens": lv["input"], "cached_input_tokens": lv["cached_input"],
