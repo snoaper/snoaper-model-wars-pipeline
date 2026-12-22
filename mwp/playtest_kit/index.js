@@ -127,6 +127,7 @@ async function start({ target, players, size, room, limit, giveBack, onLimit }) 
   const log = [];
   const pages = [];
   const urls = [];
+  const look = crypto.randomBytes(6).toString("hex");
   let pid = null;
 
   // ----- closing it, on every way out -----
@@ -170,6 +171,27 @@ async function start({ target, players, size, room, limit, giveBack, onLimit }) 
   }, 1000);
   overTimer.unref();
 
+  // Opens the page as one more player, after the ones already there. Returns their number.
+  const enter = async () => {
+    const context = await browser.newContext({ viewport: size });
+    if (web) await context.grantPermissions(["clipboard-read", "clipboard-write"]);   // a player's own click allows these
+    // A page opened with no room code uses the public room. This keeps that room to the players of this look (server.js).
+    if (web && !code) await context.addCookies([{ name: "playtest", value: look, domain: "localhost", path: "/", httpOnly: true }]);
+    await context.addInitScript({ content: IN_PAGE });
+    const p = await context.newPage();
+    p.setDefaultTimeout(ANSWER_MS);
+    const i = pages.push(p) - 1;
+    urls.push(url.href);
+    const waitingFor = follow(p, i + 1, url.href, problems, log);
+    await p.goto(url.href, { waitUntil: "load", timeout: LOAD_MS }).catch((e) => {
+      const files = waitingFor();
+      problems.add(i + 1, "not loaded", !/Timeout/.test(e.message) ? String(e.message).split("\n")[0]
+        : "the page hadn't finished loading after " + LOAD_MS / 1000 + " seconds: "
+          + (files.length ? "still waiting for " + files.join(", ") : "its script may be stuck in a loop"));
+    });
+    return i;
+  };
+
   const player = (i) => {
     if (!pages[i]) throw new Error("there's no player " + i + ": the first is 0, and there " + (pages.length === 1 ? "is 1" : "are " + pages.length));
     return pages[i];
@@ -183,6 +205,12 @@ async function start({ target, players, size, room, limit, giveBack, onLimit }) 
 
   const game = {
     pages, urls, room: code, server: web ? web.url + "build/" : null, log, close,
+
+    /** One more player, who comes late, in the same room. Returns their number, for shot(), keys() and the rest. */
+    async join() {
+      if (pages.length > PLAYERS) throw new Error("that's enough players: a room holds " + PLAYERS + ", and one more has found it full");
+      return enter();
+    },
 
     /** A picture of player i's page. Returns its path. */
     async shot(name = "shot", i = 0) {
@@ -240,25 +268,7 @@ async function start({ target, players, size, room, limit, giveBack, onLimit }) 
     const session = await browser.newBrowserCDPSession();
     pid = (await session.send("SystemInfo.getProcessInfo")).processInfo.find((p) => p.type === "browser").id;
     await session.detach();
-    const look = crypto.randomBytes(6).toString("hex");
-    for (let i = 0; i < players; i++) {   // one after the other, so the first is the room's host
-      const context = await browser.newContext({ viewport: size });
-      if (web) await context.grantPermissions(["clipboard-read", "clipboard-write"]);   // a player's own click allows these
-      // A page opened with no room code uses the public room. This keeps that room to the players of this look (server.js).
-      if (web && !code) await context.addCookies([{ name: "playtest", value: look, domain: "localhost", path: "/", httpOnly: true }]);
-      await context.addInitScript({ content: IN_PAGE });
-      const p = await context.newPage();
-      p.setDefaultTimeout(ANSWER_MS);
-      const waitingFor = follow(p, i + 1, url.href, problems, log);
-      pages.push(p);
-      urls.push(url.href);
-      await p.goto(url.href, { waitUntil: "load", timeout: LOAD_MS }).catch((e) => {
-        const files = waitingFor();
-        problems.add(i + 1, "not loaded", !/Timeout/.test(e.message) ? String(e.message).split("\n")[0]
-          : "the page hadn't finished loading after " + LOAD_MS / 1000 + " seconds: "
-            + (files.length ? "still waiting for " + files.join(", ") : "its script may be stuck in a loop"));
-      });
-    }
+    for (let i = 0; i < players; i++) await enter();   // one after the other, so the first is the room's host
     return game;
   } catch (e) {
     await close();

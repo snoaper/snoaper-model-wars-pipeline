@@ -96,9 +96,13 @@ const placed = new WeakSet();   // pages whose mouse has been somewhere
 
 async function play(page, steps) {
   const { keyboard, mouse } = page;
+  const { width, height } = page.viewportSize();
   const go = async (x, y, options) => {
     placed.add(page);
     await mouse.move(x, y, options);
+  };
+  const inside = ([x, y]) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) throw new Error(x + " " + y + " is outside the page, which is " + width + "x" + height);
   };
   for (const s of steps) {
     const hold = () => (s.seconds ? sleep(s.seconds * 1000) : tapTime(page));
@@ -119,6 +123,7 @@ async function play(page, steps) {
       } else if (s.do === "drag") {
         const [x1, y1, x2, y2] = s.at;
         const moves = Math.max(8, Math.round((s.seconds || 0.4) * 30));
+        inside(s.at);
         await go(x1, y1);
         await mouse.down();
         for (let i = 1; i <= moves; i++) {
@@ -127,8 +132,8 @@ async function play(page, steps) {
         }
         await mouse.up();
       } else {
-        const { width, height } = page.viewportSize();
         const locked = await ask(page, "Boolean(document.pointerLockElement)", 14000, "the page stopped answering");
+        if (s.at.length && !locked) inside(s.at);
         if (s.at.length && !(locked && s.do !== "move")) await go(s.at[0], s.at[1], { steps: 4 });   // a locked mouse clicks where it is
         else if (!placed.has(page)) await go(width / 2, height / 2);
         if (s.do === "move") return;

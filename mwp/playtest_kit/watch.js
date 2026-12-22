@@ -5,7 +5,7 @@ module.exports = function watch(kit) {
   const KEEP = 1800;       // frames: 30 seconds at 60 a second
   const frames = [];       // [when it ended, draw calls, triangles] for each finished frame
   const canvases = [];     // the ones with a WebGL context
-  const total = { frames: 0, calls: 0, triangles: 0 };
+  const total = { frames: 0, calls: 0, triangles: 0, uncounted: null };   // uncounted: what draws the page, when that isn't counted
   const began = performance.now();
   let calls = 0;           // so far in the frame being drawn
   let triangles = 0;
@@ -63,7 +63,13 @@ module.exports = function watch(kit) {
   HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
     const context = getContext.call(this, kind, ...rest);
     if (context && /webgl/.test(kind) && !canvases.includes(this)) canvases.push(this);
+    if (context && kind === "webgpu") total.uncounted = "WebGPU";
     return context;
+  };
+  const toWorker = HTMLCanvasElement.prototype.transferControlToOffscreen;
+  HTMLCanvasElement.prototype.transferControlToOffscreen = function () {
+    total.uncounted = "a worker";
+    return toWorker.call(this);
   };
 
   // A frame starts at the first of its callbacks: everything drawn since the one before belongs to that one.

@@ -9,11 +9,12 @@ const settings = JSON.parse(fs.readFileSync(path.join(__dirname, "settings.json"
 const WORKSPACE = path.join(settings.run, "workspace");
 const STATE = path.join(settings.run, "tmp", "playtest");   // the server and the turns: shared by every agent in the run
 const PORTS = (process.env.PLAYTEST_PORTS || settings.ports.join(",")).split(",").map(Number).filter(Boolean);
-let TMP = path.join(settings.run, "tmp");
+const TMP = path.join(settings.run, "tmp");                 // what the server has at /tmp/
+let own = TMP;
 try {
-  TMP = fs.realpathSync(process.env.TMPDIR || TMP);
+  own = fs.realpathSync(process.env.TMPDIR || TMP);         // the same, unless the harness gave its agents folders of their own
 } catch {}
-const SHOTS = path.join(TMP, "shots");
+const SHOTS = path.join(own, "shots");
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 

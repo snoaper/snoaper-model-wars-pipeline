@@ -5,8 +5,8 @@
 // - the build is in a folder (/build/ here, the run's own folder on the site), so an address that starts with / misses it;
 // - names must match exactly, capitals too, and links to other files (symlinks) aren't there;
 // - the content types and headers are the site's (site-worker/worker.js), except that nothing is cached.
-// Test pages that shouldn't be published can stay in $TMPDIR, which is at /tmp/. In any of these folders, an address ending
-// in _rooms/<code> is a room, run by the site's own rules: rooms-core.mjs is a copy of site-worker/rooms-core.js.
+// Test pages that shouldn't be published can stay in the run's temporary folder, which is at /tmp/. Any address ending in
+// _rooms/<code> is a room, run by the site's own rules: rooms-core.mjs is a copy of site-worker/rooms-core.js.
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
@@ -20,7 +20,7 @@ const HERE = path.join(STATE, "server.json");   // where the running server is
 const LOG = path.join(STATE, "server.log");
 const IDLE_MS = 10 * 60 * 1000;
 const PLACES = { build: WORKSPACE, tmp: TMP, _playtest: path.join(__dirname, "check") };
-const ROOM_ADDRESS = /^\/(?:build|tmp|_playtest)\/(?:.*\/)?_rooms\/([^/]+)$/;
+const ROOM_ADDRESS = /\/_rooms\/([^/]+)$/;
 const TYPES = {
   html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8",
   mjs: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8", json: "application/json",

@@ -12,11 +12,12 @@ Both are part of this run, and neither reaches the internet.
 
 It prints where the pictures are (in $TMPDIR/shots, never in your workspace: open them and look), what each frame draws,
 and every problem: console errors, errors in the page, failed requests, and requests to other sites, which a build can't
-make. It ends with code 1 when there was a problem, and always within 2 minutes.
+make. It ends with code 1 when there was a problem, and always within 2 minutes of its turn.
 
     --players N       N players (up to 8), each with a page and storage of their own, together in a new room
     --keys "..."      what every player does; --keys1 to --keys8 are for one player only
-    --film S          one picture of 12 moments over S seconds, from when the keys start: use it for anything that moves
+    --film S          one picture of 12 moments over S seconds, from when the keys start: use it for anything that moves,
+                      with a short time (0.5) for a fast movement
     --wait S          how long the page runs before the keys, the film and the picture (2)
     --size WxH        the size of the page (1280x720)
     --room CODE       a room of your choice
@@ -55,7 +56,8 @@ Save a script in $TMPDIR, so it isn't published with your build, and run it with
 
 open() takes page, players, size, room, file and limit: the seconds before the browser is closed whatever happens (300,
 at most 900). room: false opens several players without a room code. It gives pages, urls, room, server, log, shot(name, i),
-film({ seconds, frames, name }, i), keys("...", i), problems(), fps(i), drawing(i) and close(). In an .mjs script, use
+film({ seconds, frames, name }, i), keys("...", i), join(), problems(), fps(i), drawing(i) and close(). join() brings in one
+more player, late, and gives their number; pages[0].close() is the first one leaving. In an .mjs script, use
 createRequire(import.meta.url)("playtest") from node:module. require("playwright-core") works too, for its types and errors.
 
 ## What to know
@@ -65,7 +67,8 @@ createRequire(import.meta.url)("playtest") from node:module. require("playwright
 - It answers as the site where people will play answers: the build sits in a folder, so an address that starts with / misses
   it, and a file's name must match exactly, capitals too. Reload a page and it gets your latest files: nothing is cached.
 - Any address that ends in _rooms/CODE is a room, with the site's rules and limits. Players opened together get a new room by
-  ?room=CODE in the address. A page opened without one plays in the public room, kept here to the players of that look.
+  ?room=CODE in the address, and pages with the same code share a room, whoever opened them. A page opened without a code
+  plays in the public room, kept here to the players of that look.
 - Pointer lock works as it does in Chrome: a page can have it after a click or a key, and Escape ends it. So for a
   first-person game: click, turn 300 0 0.5s, KeyW 1s, click.
 - There's no GPU. A rich scene can run at a few frames a second here and at 60 on a player's Mac, so judge the looks, the

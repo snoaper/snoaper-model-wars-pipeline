@@ -52,6 +52,7 @@ function follow(page, player, address, problems, log) {
   const elsewhere = (url) => /^(https?|wss?):/.test(url) && URL.canParse(url) && new URL(url).host !== base.host;
   const askedElsewhere = (url) => problems.add(player, "other site", "it asked for " + url.slice(0, 300)
     + ": a build can't use other sites or servers");
+  const folder = (/^\/(?:build|tmp|_playtest)\//.exec(base.pathname) || [""])[0];   // the run's server has the page in one of these
 
   page.on("console", (m) => {
     const text = m.text();
@@ -62,8 +63,9 @@ function follow(page, player, address, problems, log) {
       problems.add(player, "console error", text.split("\n    at ")[0], places(text) || line(m.location()));
     } else if (m.type() === "warning" && /\bINVALID_(ENUM|VALUE|OPERATION|FRAMEBUFFER)/.test(text)) {
       problems.add(player, "WebGL error", text.replace(/^\[\.WebGL-0x[0-9a-f]+\]\s*/, ""), line(m.location()));
-    } else if (log.length < 200 && !/GPU stall due to ReadPixels/.test(text)) {   // that's this browser, not the page
+    } else if (!/GPU stall due to ReadPixels/.test(text)) {   // that's this browser, not the page
       log.push({ player, type: m.type(), text: text.slice(0, 400) });
+      if (log.length > 200) log.shift();
     }
   });
   page.on("pageerror", (e) => {
@@ -72,7 +74,12 @@ function follow(page, player, address, problems, log) {
   });
   page.on("crash", () => problems.add(player, "crash", "the page crashed"));
   page.on("websocket", (ws) => {
+    const room = URL.canParse(ws.url()) ? new URL(ws.url()).pathname : "";
     if (elsewhere(ws.url())) askedElsewhere(ws.url());
+    else if (folder && !room.startsWith(folder)) {   // it works here, but on the site it wouldn't
+      problems.add(player, "wrong address", "it opened the room " + room + ", at the top of the site, and there a build's rooms are beside "
+        + 'its page: new URL("_rooms/" + code, document.baseURI)');
+    }
   });
   page.on("request", (r) => {
     waitingFor.add(r);

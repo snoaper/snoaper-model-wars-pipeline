@@ -9,6 +9,7 @@
 The kit needs Node, and the last part the browser too. They come from data/engines/playtest, or from the folder that
 MWP_PLAYTEST_ROOT names; without them those parts are skipped, and the last line says so.
 Run: python3 tests/playtest_test.py"""
+import fcntl
 import hashlib
 import http.client
 import io
@@ -156,11 +157,16 @@ said = []
 playtest._install_node, playtest._install_core, playtest._install_browser = stand_in_node, stand_in_core, cut_off_browser
 why = refused(playtest.install, said.append)
 check("an install that's cut off says where", why and "Chrome's headless shell" in why and "the network went away" in why, why)
-check("...and doesn't count", playtest.ready()[0] is False and playtest.app_roots() == [] and not list(playtest.ROOT.glob(".*")),
+check("...and doesn't count", playtest.ready()[0] is False and playtest.app_roots() == [] and not list(playtest.ROOT.glob(".new*")),
       files(playtest.ROOT))
+write(playtest.ROOT / ".new-killed" / "browsers" / "half", "a")   # what an install leaves when it's killed outright
+with open(playtest.ROOT / ".lock") as going:
+    fcntl.flock(going, fcntl.LOCK_EX)
+    check("one install runs at a time", "another install" in str(refused(playtest.install, said.append)))
 playtest._install_browser, said[:] = stand_in_browser, []
 got = playtest.install(said.append)
-check("running it again carries on from there", sum("already installed" in s for s in said) == 2 and playtest.ready() == (True, None), said)
+check("running it again carries on from there, and tidies up", sum("already installed" in s for s in said) == 2
+      and playtest.ready() == (True, None) and not list(playtest.ROOT.glob(".new*")), said)
 check("...and reports the versions", got == {"node": playtest.NODE_VERSION, "playwright_core": playtest.CORE_VERSION, "browser": "1.2.3.4"}, got)
 (shell.parent.parent / "INSTALLATION_COMPLETE").unlink()
 check("a browser whose own installer didn't finish isn't one", playtest.ready()[0] is False)
@@ -346,7 +352,7 @@ async function player(address, name) {
   await until(() => many.slice(1, 8).every((p) => p.of("msg").length));
   out.heard = many.map((p) => p.of("msg").length);
   out.refused = [];
-  for (const bad of ["_rooms/two", "build/_rooms/Two", "build/_rooms/a%20b"]) out.refused.push((await player(bad, "Eve")).got.length);
+  for (const bad of ["build/_rooms/Two", "build/_rooms/a%20b", "build/_rooms/"]) out.refused.push((await player(bad, "Eve")).got.length);
   console.log(JSON.stringify(out));
   process.exit(0);
 })();
@@ -454,7 +460,7 @@ else:
     check("another code is another room", got.get("other") == 1, got)
     check("a room holds eight, and a ninth is told it's full", got.get("nine") == [8, [{"t": "full"}], 4001, 7], got)
     check("...a message reaches the other seven", got.get("heard") == [0] + [1] * 7 + [0], got)
-    check("rooms are only where the site has them", got.get("refused") == [0, 0, 0], got)
+    check("a code the site wouldn't take is refused", got.get("refused") == [0, 0, 0], got)
     out, code = in_run(rd, "playtest stop; playtest stop; playtest nonsense")
     check("playtest stop stops it", out.splitlines()[:2] == ["The server has stopped.", "No server is running."] and code == 2, out)
     check("...and nothing is left running", gone(rd), processes(rd))
@@ -465,13 +471,30 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>Test</title><canvas width=
 <script>
 const gl = document.querySelector("canvas").getContext("webgl");
 const room = new URL("_rooms/" + new URLSearchParams(location.search).get("room"), document.baseURI).href;
-new WebSocket(room.replace("http", "ws")).onmessage = (e) => { const m = JSON.parse(e.data); if (m.t === "join") console.log("met", m.p.name); };
+window.met = 0;
+new WebSocket(room.replace("http", "ws")).onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.t === "join") console.log("met", m.p.name, ++window.met);
+};
 requestAnimationFrame(function draw() { gl.clearColor(0, 1, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); requestAnimationFrame(draw); });
 </script>
 """
 FAULTS = """<!doctype html><meta charset="utf-8"><title>Faults</title><script src="Missing.js"></script><script>
-console.error("an error", 5); fetch("https://example.com/x").catch(() => {}); document.querySelector("canvas").getContext("webgl");
+console.error("an error", 5); fetch("https://example.com/x").catch(() => {}); new WebSocket("ws://" + location.host + "/_rooms/top");
+document.querySelector("canvas").getContext("webgl");
 </script>
+"""
+LATE = r"""
+const { open } = require("playtest");
+(async () => {
+  const game = await open({ players: 2, size: "320x180", limit: 60 });
+  const hidden = () => Promise.all(game.pages.map((p) => p.evaluate(() => document.hidden)));
+  const third = await game.join();
+  await game.pages[0].waitForFunction(() => window.met === 2);
+  await game.film({ seconds: 0.3, frames: 3 }, third);
+  console.log(JSON.stringify([third, game.pages.length, await hidden(), game.problems()]));
+  await game.close();
+})().catch((e) => { console.log(JSON.stringify(e.message)); process.exit(1); });
 """
 
 if not have_browser:
@@ -495,11 +518,13 @@ else:
           and files(rd / "tmp" / "shots") == ["look-1-film-p1.jpg", "look-1-film-p2.jpg", "look-1-p1.png", "look-1-p2.png"], out)
     check("...and leaves nothing in the workspace", files(rd / "workspace") == ["faults.html", "index.html"], files(rd / "workspace"))
     out, code = in_run(rd, "playtest look faults.html --size 320x180 --wait 0.3")
-    check("a page's faults are listed, and the exit code is 1", code == 1 and "4 problems:" in out and "console error: an error 5" in out
+    check("a page's faults are listed, and the exit code is 1", code == 1 and "5 problems:" in out and "console error: an error 5" in out
           and "failed request: Missing.js: 404" in out and "other site: it asked for https://example.com/x" in out
-          and "page error: TypeError" in out and "[faults.html:2:" in out, out)
+          and "wrong address: it opened the room /_rooms/top" in out and "page error: TypeError" in out and "[faults.html:3:" in out, out)
     out, code = in_run(rd, "playtest look nowhere.html")
     check("a page that isn't there is said to be missing", code == 2 and "no page called nowhere.html" in out, out)
+    got = answer(rd, "late.cjs", LATE)
+    check("a script can bring in a late player, and no page is ever hidden", got == [2, 3, [False] * 3, []], got)
 
     look = Started(rd, "playtest look --size 320x180 --wait 60")
     look.says()   # its address, once the page is open

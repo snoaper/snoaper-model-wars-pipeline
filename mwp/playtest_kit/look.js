@@ -37,6 +37,7 @@ function drawingLine(fps, d) {
     return some(d.calls, "draw call") + " and " + some(d.triangles, "triangle") + " a frame (at most " + number(d.mostCalls) + " and "
       + number(d.mostTriangles) + ")" + (d.canvas ? ", canvas " + d.canvas : "") + "; " + here;
   }
+  if (all.uncounted) return "drawn by " + all.uncounted + ", which isn't counted; " + here;
   return (all.calls ? "nothing with WebGL in the last seconds (" + some(all.calls, "draw call") + " and " + some(all.triangles, "triangle")
     + " since loading)" : "nothing with WebGL") + "; " + here;
 }
@@ -52,7 +53,10 @@ async function look(page, options, say) {
   let game = null;
   const tell = () => {
     lines.flat().forEach(say);
-    if (options.log && game) game.log.slice(-60).forEach((m) => say("console, player " + m.player + ", " + m.type + ": " + m.text));
+    if (options.log && game) {
+      if (game.log.length > 60) say("the console's last 60 messages:");
+      game.log.slice(-60).forEach((m) => say("console, player " + m.player + ", " + m.type + ": " + m.text));
+    }
     const problems = [...(game ? game.problems() : []), ...extra];
     problemLines(problems).forEach(say);
     return problems.length ? 1 : 0;
