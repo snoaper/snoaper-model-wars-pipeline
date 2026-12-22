@@ -180,6 +180,20 @@ check("a round's checks run against the build's play address",
 check("the card carries the check results",
       card and card.get("checks") == {"passed": 1, "total": 2, "items": ITEMS, "version": "abc123def456"}, card)
 check("the ledger keeps the check results", (ledger()[-1].get("checks") or {}).get("passed") == 1, ledger()[-1].get("checks"))
+# ...and when the tool was wrong, not the build, a listed card has its picture and checks done again.
+_shoot = upload.send_screenshot
+upload.checks.run = lambda url, rid: {"ok": True, "passed": 2, "total": 2, "items": [dict(i, **{"pass": True}) for i in ITEMS],
+                                      "version": "abc123def456"}
+upload.send_screenshot = lambda s, run_id, play, names, log=print: {"ok": True, "url": play + "again.jpg"}
+again = upload.recheck(b.name, log=noop)
+upload.send_screenshot = _shoot
+now = catalog_card(b.name) or {}
+check("a card is rechecked: its new checks and picture are on it", again["card_verified"] and now.get("checks", {}).get("passed") == 2
+      and str(now.get("thumbnail")).endswith("again.jpg"), now)
+check("...with nothing else changed", {k: v for k, v in now.items() if k not in ("checks", "thumbnail")}
+      == {k: v for k, v in card.items() if k not in ("checks", "thumbnail")}, now)
+check("...and the ledger keeps what it said before", ledger()[-1].get("event") == "recheck"
+      and ledger()[-1]["checks_before"]["passed"] == 1, ledger()[-1])
 upload.checks.run = lambda url, rid: {"ok": False, "why": "the page didn't load"}
 b = bundle("20261219-100020-ollama-qwen4-35b-a3b-high", round_prompt, ROUND["id"])
 got = upload.publish(b, log=noop)

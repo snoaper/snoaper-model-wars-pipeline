@@ -124,11 +124,13 @@ The card is made from `run.json` by [mwp/listing.py](../mwp/listing.py):
 
 **Screenshots** (since 19 December). Once the build has been read back, `mwp/screenshot.py` photographs it at its
 play address with `app/snap.swift`. The page loads in a WebKit view nobody sees, with no stored cookies and sound
-muted. The tool waits 4 seconds. If the page is still one flat colour (a game waiting for a key), it presses Space
+muted. It's told it can be seen, so it goes on drawing when other windows cover it. The tool waits 4 seconds. If the page is still one flat colour (a game waiting for a key), it presses Space
 and Enter, clicks the middle, and tries once more. The 960 × 540 JPEG is stored next to the build as
 `_mwp-screenshot.jpg`, read back from the play address, and becomes the card's `thumbnail`. The build itself isn't
 changed. A missing picture never stops a listing: the card goes up without one, the receipt says why, and
-`mw upload screenshots` adds it later. That command also gave the first four cards their pictures. The model under
+`mw upload screenshots` adds it later. That command also gave the first four cards their pictures.
+`mw upload recheck RUN_ID` takes a listed card's picture and runs its round's checks again, and changes nothing else on
+it: for when the tool was wrong, not the build. The model under
 test doesn't take the screenshot: its sandbox has no access to the screen, and access to the screen would let it
 see the desktop.
 

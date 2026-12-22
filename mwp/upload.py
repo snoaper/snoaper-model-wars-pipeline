@@ -428,22 +428,55 @@ def add_screenshots(log=print, run_ids=None):
         if not shot.get("url"):
             done.append({"run_id": run_id, "screenshot": shot})
             continue
-        card = dict(result, thumbnail=shot["url"])
-        _request(s, "PUT", f"{base}/listing", json.dumps({"round": row["round"], "result": card}).encode(),
-                 {"content-type": "application/json"})
-        status, data, _ = _public(s["catalog_url"])
-        live = json.loads(data) if status == 200 else {}
-        rnd = next((x for x in live.get("rounds") or [] if x.get("id") == row["round"]), {})
-        shown = next((x for x in rnd.get("results") or [] if x.get("id") == card["id"]), None)
-        diff = _same(card, shown or {}, "card")
+        diff = _send_card(s, run_id, row["round"], dict(result, thumbnail=shot["url"]))
         line = {"event": "screenshot", "run_id": run_id, "url": shot["url"], "sha256": shot["sha256"],
-                "card_verified": shown is not None and not diff, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+                "card_verified": not diff, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
         with open(config.LEDGER, "a") as f:
             f.write(json.dumps(line) + "\n")
         log(f"{run_id}: card now shows its screenshot" if line["card_verified"]
-            else f"{run_id}: card sent, but the live catalog shows it differently: {'; '.join(diff[:3]) or 'missing'}")
+            else f"{run_id}: card sent, but the live catalog shows it differently: {'; '.join(diff[:3])}")
         done.append(line)
     return done
+
+
+def _send_card(s, run_id, round_id, card):
+    """Send a listed card again and read it back from the live catalog. Returns what differs there: nothing when it's right."""
+    _request(s, "PUT", "/" + urllib.parse.quote(run_id, safe="") + "/listing",
+             json.dumps({"round": round_id, "result": card}).encode(), {"content-type": "application/json"})
+    status, data, _ = _public(s["catalog_url"])
+    live = json.loads(data) if status == 200 else {}
+    rnd = next((x for x in live.get("rounds") or [] if x.get("id") == round_id), {})
+    shown = next((x for x in rnd.get("results") or [] if x.get("id") == card["id"]), None)
+    return _same(card, shown, "card") if shown is not None else ["missing"]
+
+
+def recheck(run_id, log=print):
+    """Take a listed card's picture and run its round's checks again, and send the card with those changed and nothing else:
+    for when the tool was wrong, not the build. What the card said before is kept in the ledger."""
+    ok, why = configured()
+    if not ok:
+        raise UploadError(why)
+    s = settings()
+    s["token"] = _token(s)
+    _, body = _request(s, "GET", "/" + urllib.parse.quote(run_id, safe="") + "/listing")
+    row = json.loads(body or b"{}")
+    card = dict(row.get("result") or {})
+    if not card.get("url"):
+        raise UploadError(f"{run_id} isn't on a card")
+    before = card.get("checks")
+    shot = send_screenshot(s, run_id, checks.address(card["url"], row["round"]), [], log)
+    if shot.get("url"):
+        card["thumbnail"] = shot["url"]
+    got = run_checks(run_id, row["round"], card["url"], log)
+    if got.get("ok"):
+        card["checks"] = checks.card(got)
+    diff = _send_card(s, run_id, row["round"], card)
+    line = {"event": "recheck", "run_id": run_id, "screenshot": shot, "checks": card.get("checks"), "checks_before": before,
+            "card_verified": not diff, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    with open(config.LEDGER, "a") as f:
+        f.write(json.dumps(line) + "\n")
+    log(f"{run_id}: card sent again" + (f", but the live catalog shows it differently: {'; '.join(diff[:3])}" if diff else " and read back"))
+    return line
 
 
 def unlist(run_id):

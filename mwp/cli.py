@@ -402,6 +402,11 @@ def cmd_upload(a):
         if not done:
             print("every listed card already has its screenshot")
         return 0 if all((d.get("card_verified") for d in done)) else 1
+    if a.action == "recheck":
+        if not a.run_id:
+            print("say which run: mw upload recheck RUN_ID", file=sys.stderr)
+            return 2
+        return 0 if upload.recheck(a.run_id)["card_verified"] else 1
     if a.action == "stored":
         for r in upload.stored():
             state = (f"listed in {r['round_id']}" if r.get("published_at") and not r.get("unpublished_at")
@@ -633,10 +638,12 @@ def main(argv=None):
     qu.set_defaults(fn=cmd_quiet)
 
     u = sub.add_parser("upload", help="upload checked runs waiting in the outbox (the worker does this itself)")
-    u.add_argument("action", choices=["now", "status", "set-token", "stored", "unlist", "screenshots"], nargs="?", default="now",
+    u.add_argument("action", choices=["now", "status", "set-token", "stored", "unlist", "screenshots", "recheck"], nargs="?",
+                   default="now",
                    help="now: upload what's waiting; status; set-token: make the upload token (run it yourself); "
                         "stored: list the runs the site holds; unlist RUN_ID: take a run's card off the site; "
-                        "screenshots [RUN_ID]: give listed cards that have no picture their build's screenshot")
+                        "screenshots [RUN_ID]: give listed cards that have no picture their build's screenshot; "
+                        "recheck RUN_ID: take a card's picture and run its round's checks again")
     u.add_argument("run_id", nargs="?")
     u.add_argument("--replace", action="store_true", help="with set-token: replace the token already there")
     u.set_defaults(fn=cmd_upload)

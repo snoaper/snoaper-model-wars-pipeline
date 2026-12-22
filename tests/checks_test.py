@@ -6,6 +6,7 @@ server has them, so that part is skipped where the kit isn't installed (./mw pla
 Serves the pages on 127.0.0.1 only. Needs this Mac's WebKit, like the screenshot tool.  Run: python3 tests/checks_test.py"""
 import functools
 import http.server
+import json
 import shutil
 import socket
 import subprocess
@@ -76,6 +77,17 @@ try:
               broken.get("ok") and broken["total"] == n and broken["passed"] == 0
               and all(i["got"].startswith("error: ") for i in broken["items"]), broken.get("why") or broken.get("items"))
     check("a round without checks says so", not checks.run(BASE, "midnight-train-to-the-moon").get("ok"))
+    # The tool's window is always under the others. Covered completely, WebKit used to give its page no frames, so a game
+    # that moves as it draws stood still and failed. (Only a covered window tests this: run it with other windows open.)
+    with tempfile.TemporaryDirectory(prefix="mwp-frames-") as d:
+        js = Path(d) / "frames.js"
+        js.write_text("let n = 0; requestAnimationFrame(function f() { n++; requestAnimationFrame(f); });\n"
+                      "await new Promise((r) => setTimeout(r, 1500));\n"
+                      "return JSON.stringify({frames: n, seen: document.visibilityState});")
+        said = subprocess.run([str(checks.tool()), BASE + "broken.html", str(js), "0.5"], capture_output=True, text=True, timeout=90)
+    drew = (json.loads(said.stdout.strip().splitlines()[-1]) if said.stdout.strip() else {}).get("result") or {}
+    check("a page draws even while other windows cover the tool's own", drew.get("seen") == "visible" and drew.get("frames", 0) > 20,
+          drew or said.stderr[-200:])
 finally:
     server.shutdown()
 

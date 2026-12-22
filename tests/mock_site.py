@@ -180,6 +180,8 @@ def main():
                 return
             if r[0] == "list":
                 return self._reply(200, {"runs": [{"run_id": d.name} for d in sorted(store.iterdir()) if d.is_dir()]})
+            if r[0] == "listing" and (store / r[1] / "listing.json").exists():
+                return self._reply(200, (store / r[1] / "listing.json").read_bytes())
             if r[0] == "record" and (store / r[1] / "record.json").exists():
                 return self._reply(200, (store / r[1] / "record.json").read_bytes())
             if r[0] in ("file", "build"):

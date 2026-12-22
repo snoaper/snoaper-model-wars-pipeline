@@ -15,6 +15,12 @@ func say(_ d: [String: Any], _ code: Int32) -> Never {
     exit(code)
 }
 
+// WebKit stops a page whose window is covered: it draws no frames and its timers crawl, so a game stands still. This
+// window is always under the others, and on a full-screen desktop it's covered completely, so it says it can be seen.
+final class SeenWindow: NSWindow {
+    override var occlusionState: NSWindow.OcclusionState { [.visible] }
+}
+
 final class Snap: NSObject, WKNavigationDelegate {
     let url: URL, out: URL, size: NSSize, wait: Double
     var web: WKWebView!
@@ -34,8 +40,8 @@ final class Snap: NSObject, WKNavigationDelegate {
         web.navigationDelegate = self
         // A real window, so the page draws and animates as it would for a visitor, but one nobody can see or click.
         let screen = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
-        window = NSWindow(contentRect: NSRect(x: screen.minX, y: screen.minY, width: size.width, height: size.height),
-                          styleMask: [.borderless], backing: .buffered, defer: false)
+        window = SeenWindow(contentRect: NSRect(x: screen.minX, y: screen.minY, width: size.width, height: size.height),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.alphaValue = 0.01
         window.ignoresMouseEvents = true
