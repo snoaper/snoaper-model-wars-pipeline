@@ -1,0 +1,7 @@
+{
+  "name": "playtest",
+  "version": "1.0.0",
+  "description": "Play, photograph and film a build from inside its run",
+  "private": true,
+  "main": "index.js"
+}

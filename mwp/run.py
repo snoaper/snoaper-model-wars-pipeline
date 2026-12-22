@@ -9,8 +9,8 @@ import time
 import uuid
 from pathlib import Path
 
-from . import (blender, claude_code, codex, config, followup, intelligence, listing, live, package, pricing, quiet, rounds,
-               sandbox, slots, team, telemetry)
+from . import (blender, claude_code, codex, config, followup, intelligence, listing, live, package, playtest, pricing,
+               quiet, rounds, sandbox, slots, team, telemetry)
 from .egress import EgressGate
 from .engines import EngineError, route
 from .package import scan_for_sign_ins
@@ -214,14 +214,14 @@ def clock_note(minutes, now=None):
             f"workspace from early on, and finish by {at(end - 660)}.")
 
 
-def run_notes(terms, minutes, now=None):
-    """What a round's own conditions add to the hidden instructions: the team, the browser, and when the run ends."""
+def run_notes(terms, minutes, now=None, inputs=()):
+    """What a round's own conditions add to the hidden instructions: the team, the browser, and when the run ends.
+    inputs: the round's starter files, for the one that connects players."""
     notes = []
     if terms["helpers"]:
         notes.append(team.note(terms["helpers"]))
     if terms["browser"]:
-        from . import playtest
-        notes.append(playtest.note())
+        notes.append(playtest.note(next((p for p in inputs if p.endswith("rooms.js")), None)))
     if terms["minutes"]:
         notes.append(clock_note(minutes, now))
     return notes
@@ -323,13 +323,11 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         raise RunBlocked("this prompt allows internet access, which the sandbox doesn't support yet")
     if helpers and eng.NAME not in rounds.TEAM_ENGINES:
         raise RunBlocked(rounds.NO_LOCAL_TEAMS)
-    playtest = None
-    if terms["browser"]:
-        from . import playtest
+    browser = terms["browser"]
+    if browser:
         ok, why = playtest.ready()
         if not ok:
-            raise RunBlocked(f"this round gives its models a browser to play their build in, and it isn't ready ({why}); "
-                             "run: ./mw playtest install")
+            raise RunBlocked(f"this round gives its models a browser to play their build in: {why}")
 
     t_setup0 = time.time()
     short = re.sub(r"[^a-z0-9.]+", "-", model_id.split("/")[-1].lower()).strip("-")
@@ -409,17 +407,17 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
         else:
             staged = stage_inputs(prompt_meta, workspace, verify=intelligence_wrapper)
         prompt_text = compose_prompt(task, os.path.realpath(workspace), isolation_block=with_block, inputs=list(staged),
-                                     notes=run_notes(terms, timeout_min))
+                                     notes=run_notes(terms, timeout_min, inputs=list(staged)))
         (bundle / "prompt.txt").write_text(prompt_text)
         prompt_sha = package.sha256_file(bundle / "prompt.txt")
         harness_app = None
         if eng.NAME == "claude":
             from . import frontier
             harness_app = next(p for p in frontier.claude_bin().parents if p.suffix == ".app")
-        if playtest:
+        if browser:
             playtest.stage(run_dir)
         profile_path = sandbox.write_profile(run_dir, harness=[harness_app] if harness_app else (),
-                                             own_ports=terms["together"] > 1, **({"browser": True} if playtest else {}))
+                                             own_ports=terms["together"] > 1, browser=browser)
         shutil.copy(profile_path, bundle / "sandbox.sb")
         sandbox.prepare_home(run_dir)
 
@@ -449,7 +447,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
             setup_s = round(time.time() - t_setup0, 2)
             if not passed:
                 raise RunBlocked("the isolation self-test failed; see isolation.checks in run.json")
-            if playtest:
+            if browser:
                 works, detail = playtest.selftest(run_dir)
                 record["browser"] = {**playtest.versions(), "selftest_passed": works, "selftest": detail}
                 if not works:
@@ -462,7 +460,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                        None if eng.NAME == "claude"   # Claude Code gives Anthropic's price when the run ends
                        else lambda usage: pricing.cost(model.get("base_model"), model_id, usage, hosted=hosted))
             limit_s = timeout_min * 60
-            kit_env = playtest.env(run_dir) if playtest else {}
+            kit_env = playtest.env(run_dir) if browser else {}
             if eng.NAME == "claude":
                 result = claude_code.run(run_dir, prompt_text, model_id, effort, config.PROXY_PORT, limit_s,
                                          bundle / "events.jsonl", run_dir / "final-message.txt",
@@ -502,7 +500,7 @@ def run_job(model_id, prompt_path, effort, engine="auto", timeout_min=config.DEF
                 beside = slots.release()
                 if beside:
                     record["beside"] = beside   # another frontier run shared the Mac with it for a while
-            if helpers or playtest:
+            if helpers or browser:
                 left = sandbox.stop_leftovers(run_dir)   # a server or browser one of its agents left running
                 if left:
                     record["leftovers_stopped"] = left

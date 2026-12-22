@@ -33,6 +33,12 @@ Shows what the pipeline knows about a model and which engine it routes to. `--me
 Proves the sandbox blocks your files, other runs, the internet, both Ollama servers, exo, and this Mac's network address.
 
 ```bash
+./mw playtest install
+```
+
+Installs the browser that some rounds give their models to play their own builds in (about 365 MB, once), and tries it inside the sandbox. `./mw playtest status` shows what's installed. See [A browser in a run](#a-browser-in-a-run).
+
+```bash
 ./mw run --model qwen4:35b-a3b --prompt prompts/games-viral-short-game.md --effort high
 ```
 
@@ -399,7 +405,7 @@ Run figures come from `data/live.json`, which the run writes as it goes; lifetim
 
 ## What the sandbox allows
 
-- **Reads:** macOS system files, the Command Line Tools (python3, git), the Codex CLI, Blender and its run guard (when Blender is installed), and the run's own folder.
+- **Reads:** macOS system files, the Command Line Tools (python3, git), the Codex CLI, Blender and its run guard (when Blender is installed), the play-testing browser (in a round that gives its models one), and the run's own folder.
 - **Writes:** the run's own folder only.
 - **Network:** the engine proxy on port 52416, and a few localhost ports (3000, 4173, 5000, 5173, 8000, 8080, 8888) so a model can serve its own build. The second of two builds at once has the next port up from each, and neither can use the other's.
 - **Everything else is denied:** your home folder, other runs, this project, the internet, exo, both Ollama servers, and anything on this Mac's network address. So are the window server, LaunchServices and the GPU: a run can't open windows or start apps outside the sandbox.
@@ -407,3 +413,13 @@ Run figures come from `data/live.json`, which the run writes as it goes; lifetim
 ### Blender in a run
 
 When Blender is installed in `data/engines/blender/<version>/Blender.app` (the newest version there is used), every run has a `blender` command, and a round whose task names Blender is told so in the pipeline's instructions. The sandbox gives runs no GPU, and Blender aborts when its GPU renderers are refused one. So every Blender in a run loads `mwp/blender_guard/startup/mwp_run_guard.py`, through `BLENDER_SYSTEM_SCRIPTS`. Just before each render, it switches Eevee, Workbench and Cycles on the GPU to Cycles on the CPU, puts the compositor on the CPU, and leaves out Freestyle and Grease Pencil. It also makes `gpu.init()` raise a plain error. Each change is printed in Blender's output. `tests/run_limits_test.py` starts Blender inside the sandbox and checks the guard loads.
+
+### A browser in a run
+
+A round can give its models a browser to play their own builds in, alone or as several players at once. `./mw playtest install` puts it in `data/engines/playtest`: Node and playwright-core, each checked against a hash kept in `mwp/playtest.py`, and the Chrome headless shell which that version of playwright-core names. It draws WebGL on the CPU, because the sandbox gives runs no GPU. Only the runs of such a round get it. Their sandbox lets them read those three folders and has three more rules for the browser's processes (`SANDBOX_RULES` in `mwp/playtest.py` says what each is for); every other run's sandbox is unchanged.
+
+The run gets `mwp/playtest_kit/` in its `tools/` folder, with a copy of the site's own rules for rooms (`site-worker/rooms-core.js`), and two commands, `playtest` and `node`. `playtest look` opens the build, plays a line of keys, and gives back a picture for each player, a film as one sheet of moments, every error and failed request, and how much each frame draws. `require("playtest")` gives a script the same browser, with a Playwright page for each player. Both use one local server for the whole run. It answers as the site does (the build in a folder, exact file names, the same content types, rooms by the same rules), so a wrong address or a missing file shows up before the build is published. Every model is told about it in the same paragraph (`note()` in `mwp/playtest.py`), and `playtest help` prints the full guide, [the kit's README](../mwp/playtest_kit/README.md).
+
+A team's agents share one Mac, so at most two browsers are open at once in a run, and a third waits its turn. Every command ends by itself and takes its browser with it. Pictures go to the run's temporary folder, because everything in the workspace is published. Before the model starts, the run plays a small page as two players inside its own sandbox, to prove that all of it works.
+
+`tests/playtest_test.py` checks each part of this. The parts that need the browser use the installed one, or the one in the folder that `MWP_PLAYTEST_ROOT` names, and are skipped, saying so, when there is none.
