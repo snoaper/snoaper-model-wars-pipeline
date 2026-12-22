@@ -192,6 +192,9 @@ check("...its tokens are every agent's, not the lead's last turn",
 tm = rec["team"]
 check("...and the record says who was in it", (tm["helpers_started"], tm["most_at_once"], tm["deepest"], tm["models"])
       == (3, 3, 2, ["claude-test-1"]) and [a["status"] for a in tm["agents"]] == ["completed"] * 3, tm)
+log = (bundle / "events.jsonl").read_text()
+check("...its log keeps the size and fingerprint of a picture a helper looked at, not the picture",
+      "iVBORw0KGgo" not in log and log.count("left out: 33,000 characters, sha256 ") == 2 and '"media_type": "image/png"' in log, len(log))
 rec, bundle, said = go("claude", "claude-other", "TEAM OTHERMODEL Make a world.", helpers=6)
 check("...one with another model in it is held", any("claude-other-1" in p for p in rec["validation"]["problems"]), rec["validation"])
 rec, bundle, said = go("claude", "claude-cut", "TEAM CUT Make a world.", stop=0.1, helpers=6)

@@ -127,6 +127,10 @@ if "TEAM" in prompt:
     reply("msg_1", 10, 1000, 0, 100)
     task("t1", 1, "Build the world"); task("t2", 1, "Build the hero")
     reply("msg_h1", 5, 500, 0, 50, "tu_t1"); reply("msg_h2", 5, 600, 0, 60, "tu_t2")
+    seen_by_h1 = "iVBORw0KGgo" * 3000   # a helper looks at a screenshot: the real one sends it twice
+    out({"type": "user", "parent_tool_use_id": "tu_t1", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu_look",
+         "content": [{"type": "image", "source": {"type": "base64", "data": seen_by_h1, "media_type": "image/png"}}]}]},
+         "tool_use_result": {"type": "image", "file": {"base64": seen_by_h1, "type": "image/png"}}})
     task("t3", 2, "The hero's walk"); reply("msg_h3", 5, 100, 0, 10, "tu_t3")
     time.sleep(2.5)
     if "CUT" in prompt: time.sleep(60)

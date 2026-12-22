@@ -6,6 +6,7 @@ skills, MCP servers, hooks, plugins, memory or saved sessions. In a team round (
 tokens come from Claude Code's own report: each reply's usage while it runs, and the totals in its result when it
 finishes.
 """
+import hashlib
 import json
 import os
 import subprocess
@@ -120,6 +121,20 @@ def tokens_from(usage):
     inp = fresh + write + read
     return {"input": inp, "cached_input": read, "cache_write": write, "output": usage["output_tokens"],
             "total": inp + usage["output_tokens"]}
+
+
+def without_pictures(o):
+    """An event as the log keeps it: a picture an agent looked at is down to its size and fingerprint. A team looks at
+    hundreds, and with them the first team's log was more than the website takes in one file. (Codex's log only names them.)"""
+    if isinstance(o, list):
+        return [without_pictures(x) for x in o]
+    if not isinstance(o, dict):
+        return o
+    key = "base64" if isinstance(o.get("base64"), str) else "data" if o.get("type") == "base64" else None
+    out = {k: v if k == key else without_pictures(v) for k, v in o.items()}
+    if key and isinstance(o.get(key), str):
+        out[key] = f"[left out: {len(o[key]):,} characters, sha256 {hashlib.sha256(o[key].encode()).hexdigest()}]"
+    return out
 
 
 def argv(model_id, effort, helpers=0):
@@ -242,7 +257,7 @@ def run(run_dir, prompt_text, model_id, effort, gate_port, timeout_s, events_pat
                 kind = ev.get("type")
                 if kind == "stream_event":
                     continue   # the pieces of each reply: counted for speed, not kept (the full reply follows)
-                ev_out.write(json.dumps({"t": t, "event": ev}) + "\n")
+                ev_out.write(json.dumps({"t": t, "event": without_pictures(ev)}) + "\n")
                 ev_out.flush()
                 if kind == "system" and ev.get("subtype") == "init":
                     result["init"] = {k: ev.get(k) for k in ("model", "tools", "mcp_servers", "permissionMode",
